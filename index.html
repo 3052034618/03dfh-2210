@@ -30,8 +30,13 @@
     <main id="app" class="app-main">
         <section id="page-lobby" class="page active">
             <div class="page-header">
-                <h1>案例大厅</h1>
-                <p class="page-desc">选择一个案例开始培训，不同场景涵盖冷链物流中常见的异常情况</p>
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+                    <div>
+                        <h1>案例大厅</h1>
+                        <p class="page-desc">选择一个案例开始培训，不同场景涵盖冷链物流中常见的异常情况</p>
+                    </div>
+                    <button id="btnTrainerView" class="trainer-entry-btn">📊 教员视角</button>
+                </div>
             </div>
             
             <div class="stats-bar">
@@ -83,6 +88,10 @@
                     </div>
                 </div>
                 <div class="monitor-status">
+                    <div class="sim-controls">
+                        <button id="btnPause" class="sim-ctrl-btn" title="暂停/继续">⏸</button>
+                        <button id="btnFastForward" class="sim-ctrl-btn" title="快进到下一条事件">⏩</button>
+                    </div>
                     <div class="status-indicator">
                         <span class="status-dot" id="containerStatusDot"></span>
                         <span id="containerStatusText">运行中</span>
@@ -259,7 +268,10 @@
             <div class="review-header">
                 <button id="backToLobby2" class="back-btn">← 返回大厅</button>
                 <h2>培训复盘与评分</h2>
-                <button id="retryCase" class="retry-btn">🔄 重新训练</button>
+                <div style="display:flex;gap:10px;">
+                    <button id="btnExport" class="export-btn">📋 导出讲评摘要</button>
+                    <button id="retryCase" class="retry-btn">🔄 重新训练</button>
+                </div>
             </div>
 
             <div class="review-score-section">
@@ -348,6 +360,18 @@
             <div class="modal-footer">
                 <button class="btn-secondary" id="modalCancel">取消</button>
                 <button class="btn-primary" id="modalConfirm">确认执行</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="trainerModal" class="modal">
+        <div class="modal-content modal-lg">
+            <div class="modal-header">
+                <h3>📊 教员视角 - 训练记录</h3>
+                <button class="modal-close" id="trainerClose">×</button>
+            </div>
+            <div class="modal-body">
+                <div id="trainerContent"></div>
             </div>
         </div>
     </div>
