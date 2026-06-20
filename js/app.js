@@ -20,7 +20,9 @@ const AppState = {
     pendingAction: null,
     paused: false,
     _fastForwarding: false,
-    lastReviewResult: null
+    lastReviewResult: null,
+    currentClass: 'class1',
+    currentStudent: '新调度员'
 };
 
 function $(id) { return document.getElementById(id); }
@@ -271,6 +273,10 @@ function triggerEvent(ev, idx) {
 
     if (ev.clueId && !AppState.clueStatus[ev.clueId]) {
         AppState.clueStatus[ev.clueId] = { noticed: false, time: null, acted: false, actedByAction: null };
+    }
+
+    if (ev.deviceChange) {
+        Object.assign(AppState.deviceStatus, ev.deviceChange);
     }
 
     if (ev.type === 'danger' && ev.title && ev.title.includes('供电')) {
@@ -811,6 +817,7 @@ function generateReview() {
     renderTimingAnalysis(caseData, result.timingResults);
     renderActionReplay(caseData, result.actionResults, result.deductions);
     renderScripts(caseData);
+    renderCompareMode(caseData, result.actionResults);
 
     const prev = AppState.completedCases[caseData.id];
     if (!prev || result.totalScore > prev.bestScore) {
@@ -829,14 +836,17 @@ function generateReview() {
         date: Date.now(),
         score: result.totalScore,
         duration: Math.round(AppState.simTime / 60),
+        classId: AppState.currentClass,
+        className: $('classSelect') ? $('classSelect').selectedOptions[0].textContent : AppState.currentClass,
+        student: AppState.currentStudent,
         deductions: (result.deductions || []).map(d => ({ type: d.type, desc: d.desc, penalty: d.penalty, reason: d.reason })),
         missedClues: (result.clueResults || []).filter(c => c.status === 'missed').map(c => c.title),
         partialClues: (result.clueResults || []).filter(c => c.status === 'partial').map(c => c.title),
         foundClues: (result.clueResults || []).filter(c => c.status === 'found').length,
         totalClues: (result.clueResults || []).length
     });
-    if (AppState.trainingHistory[caseData.id].length > 10) {
-        AppState.trainingHistory[caseData.id] = AppState.trainingHistory[caseData.id].slice(0, 10);
+    if (AppState.trainingHistory[caseData.id].length > 30) {
+        AppState.trainingHistory[caseData.id] = AppState.trainingHistory[caseData.id].slice(0, 30);
     }
     localStorage.setItem('trainingHistory', JSON.stringify(AppState.trainingHistory));
 }
@@ -892,96 +902,128 @@ function calculateScore(caseData) {
     }
 
     const sortedIdeals = [...idealActions].sort((a, b) => (a.eventTime || 0) - (b.eventTime || 0));
+    sortedIdeals.forEach(ideal => { ideal._matched = false; });
 
+    function addGood(ideal, action, actionTime) {
+        ideal._matched = true;
+        action._scored = true;
+        const relEv = findRelatedEvent(ideal.action, actionTime);
+        timingResults.push({
+            time: actionTime,
+            idealTime: ideal.idealTime,
+            window: ideal.window,
+            title: ideal.desc,
+            tag: 'correct',
+            desc: `在模拟时间${formatTime(actionTime)}执行，在最佳窗口期[${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}]内`
+        });
+        actionResults.push({
+            action: ideal.action,
+            desc: ideal.desc,
+            eval: 'good',
+            feedback: '✓ 操作时机正确',
+            time: actionTime,
+            deduction: 0,
+            deductionReason: '',
+            relatedEvent: relEv ? relEv.title : null,
+            _idealId: ideal._idealId
+        });
+    }
+
+    function addBadTiming(ideal, action, actionTime) {
+        ideal._matched = true;
+        action._scored = true;
+        const diff = actionTime - ideal.idealTime;
+        const tag = diff < 0 ? 'too-early' : 'too-late';
+        const tagText = diff < 0 ? '过早' : '过晚';
+        const penalty = Math.min(10, Math.round(Math.abs(diff) / 2));
+        const relEv = findRelatedEvent(ideal.action, actionTime);
+        deductions.push({ action: ideal.action, desc: ideal.desc, type: tag, penalty, reason: `操作${tagText}，偏离最佳时间${formatTime(ideal.idealTime)}约${Math.abs(diff)}秒` });
+        timingResults.push({
+            time: actionTime,
+            idealTime: ideal.idealTime,
+            window: ideal.window,
+            title: ideal.desc,
+            tag,
+            desc: `在${formatTime(actionTime)}执行，${tagText}于最佳时间${formatTime(ideal.idealTime)}约${Math.abs(diff)}秒。窗口期：[${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}]`
+        });
+        actionResults.push({
+            action: ideal.action,
+            desc: ideal.desc,
+            eval: tag,
+            feedback: `操作${tagText}，建议在${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}之间执行`,
+            time: actionTime,
+            deduction: penalty,
+            deductionReason: `操作${tagText} -${penalty}分`,
+            relatedEvent: relEv ? relEv.title : null,
+            _idealId: ideal._idealId
+        });
+    }
+
+    function addMissed(ideal) {
+        ideal._matched = true;
+        const penalty = 12;
+        deductions.push({ action: ideal.action, desc: ideal.desc, type: 'missed', penalty, reason: `未执行此关键操作（窗口期：${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}）` });
+        timingResults.push({
+            time: ideal.idealTime,
+            idealTime: ideal.idealTime,
+            window: ideal.window,
+            title: ideal.desc,
+            tag: 'missed',
+            desc: `最佳执行时间：${formatTime(ideal.idealTime)}，窗口期：[${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}]，未执行此操作`
+        });
+        actionResults.push({
+            action: ideal.action,
+            desc: ideal.desc,
+            eval: 'missed',
+            feedback: '未执行此关键操作',
+            time: null,
+            deduction: penalty,
+            deductionReason: `未执行关键操作 -${penalty}分`,
+            relatedEvent: null,
+            _idealId: ideal._idealId
+        });
+    }
+
+    sortedIdeals.forEach((ideal, idx) => { ideal._idealId = 'ideal_' + idx; });
+
+    // ========== PASS 1: Strict window matching for ALL ideals FIRST ==========
+    // For each ideal, find an unscored action that STRICTLY falls within its window
+    // This ensures actions prefer the window they actually belong to (not stolen by earlier ideals)
     sortedIdeals.forEach(ideal => {
-        const matchIdx = AppState.actions.findIndex(a =>
+        const candidateIdx = AppState.actions.findIndex(a =>
             a.action === ideal.action &&
             !a._scored &&
-            a.time >= ideal.window[0] && a.time <= ideal.window[1]
+            a.time != null &&
+            a.time >= ideal.window[0] &&
+            a.time <= ideal.window[1]
         );
-
-        const anyMatchIdx = AppState.actions.findIndex(a =>
-            a.action === ideal.action && !a._scored
-        );
-
-        if (matchIdx >= 0) {
-            AppState.actions[matchIdx]._scored = true;
-            const relEv = findRelatedEvent(ideal.action, AppState.actions[matchIdx].time);
-            timingResults.push({
-                time: AppState.actions[matchIdx].time,
-                idealTime: ideal.idealTime,
-                window: ideal.window,
-                title: ideal.desc,
-                tag: 'correct',
-                desc: `在模拟时间${formatTime(AppState.actions[matchIdx].time)}执行，在最佳窗口期[${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}]内`
-            });
-            actionResults.push({
-                action: ideal.action,
-                desc: ideal.desc,
-                eval: 'good',
-                feedback: '✓ 操作时机正确',
-                time: AppState.actions[matchIdx].time,
-                deduction: 0,
-                deductionReason: '',
-                relatedEvent: relEv ? relEv.title : null
-            });
-        } else if (anyMatchIdx >= 0) {
-            AppState.actions[anyMatchIdx]._scored = true;
-            const actTime = AppState.actions[anyMatchIdx].time;
-            const diff = actTime - ideal.idealTime;
-            const tag = diff < 0 ? 'too-early' : 'too-late';
-            const tagText = diff < 0 ? '过早' : '过晚';
-            const penalty = Math.min(10, Math.round(Math.abs(diff) / 2));
-            const relEv = findRelatedEvent(ideal.action, actTime);
-            deductions.push({ action: ideal.action, desc: ideal.desc, type: tag, penalty, reason: `操作${tagText}，偏离最佳时间${formatTime(ideal.idealTime)}约${Math.abs(diff)}秒` });
-            timingResults.push({
-                time: actTime,
-                idealTime: ideal.idealTime,
-                window: ideal.window,
-                title: ideal.desc,
-                tag,
-                desc: `在${formatTime(actTime)}执行，${tagText}于最佳时间${formatTime(ideal.idealTime)}约${Math.abs(diff)}秒。窗口期：[${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}]`
-            });
-            actionResults.push({
-                action: ideal.action,
-                desc: ideal.desc,
-                eval: tag === 'too-early' ? 'too-early' : 'too-late',
-                feedback: `操作${tagText}，建议在${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}之间执行`,
-                time: actTime,
-                deduction: penalty,
-                deductionReason: `操作${tagText} -${penalty}分`,
-                relatedEvent: relEv ? relEv.title : null
-            });
-        } else {
-            const penalty = 12;
-            deductions.push({ action: ideal.action, desc: ideal.desc, type: 'missed', penalty, reason: `未执行此关键操作（窗口期：${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}）` });
-            timingResults.push({
-                time: ideal.idealTime,
-                idealTime: ideal.idealTime,
-                window: ideal.window,
-                title: ideal.desc,
-                tag: 'missed',
-                desc: `最佳执行时间：${formatTime(ideal.idealTime)}，窗口期：[${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}]，未执行此操作`
-            });
-            actionResults.push({
-                action: ideal.action,
-                desc: ideal.desc,
-                eval: 'missed',
-                feedback: '未执行此关键操作',
-                time: null,
-                deduction: penalty,
-                deductionReason: `未执行关键操作 -${penalty}分`,
-                relatedEvent: null
-            });
+        if (candidateIdx >= 0) {
+            addGood(ideal, AppState.actions[candidateIdx], AppState.actions[candidateIdx].time);
         }
     });
 
+    // ========== PASS 2: For remaining unmatched ideals, try closest unscored action (too-early / too-late) ==========
+    // Sort ideals by idealTime to handle early/late consistently
+    sortedIdeals.filter(i => !i._matched).sort((a, b) => a.idealTime - b.idealTime).forEach(ideal => {
+        // Find the closest unscored action of same type (but still prefer one within 2x window distance)
+        const candidates = AppState.actions.filter(a =>
+            a.action === ideal.action && !a._scored && a.time != null
+        ).map(a => ({ a, dist: Math.abs(a.time - ideal.idealTime) }))
+         .sort((x, y) => x.dist - y.dist);
+
+        if (candidates.length > 0) {
+            addBadTiming(ideal, candidates[0].a, candidates[0].a.time);
+        } else {
+            addMissed(ideal);
+        }
+    });
+
+    // ========== PASS 3: Handle remaining unmatched user actions (repeated / forbidden / neutral) ==========
     AppState.actions.forEach((a, i) => {
         if (a._scored) return;
         a._scored = true;
 
         const relEv = findRelatedEvent(a.action, a.time);
-
         const isForbidden = forbiddenActions.some(f => f.action === a.action);
 
         if (isForbidden) {
@@ -1051,7 +1093,10 @@ function calculateScore(caseData) {
         }
     });
 
+    // ========== Cleanup temporary flags ==========
     AppState.actions.forEach(a => { delete a._scored; });
+    sortedIdeals.forEach(i => { delete i._matched; delete i._idealId; });
+    actionResults.forEach(r => { delete r._idealId; });
 
     let actionMatchScore = 100;
     deductions.forEach(d => { actionMatchScore -= d.penalty; });
@@ -1524,39 +1569,161 @@ function fastForward() {
     showToast('快进完成', `已快进到模拟时间${formatTime(AppState.simTime)}`, 'info');
 }
 
+function collectAllSessions() {
+    const all = [];
+    Object.entries(AppState.trainingHistory).forEach(([caseId, list]) => {
+        (list || []).forEach(session => {
+            all.push({ ...session, caseId });
+        });
+    });
+    return all;
+}
+
+function populateStudentFilter() {
+    const all = collectAllSessions();
+    const students = [...new Set(all.map(s => s.student).filter(Boolean))].sort();
+    const sel = $('trainerStudentFilter');
+    if (!sel) return;
+    const curValue = sel.value;
+    sel.innerHTML = '<option value="all">全部学员</option>';
+    students.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s;
+        opt.textContent = s;
+        sel.appendChild(opt);
+    });
+    if (students.includes(curValue)) sel.value = curValue;
+}
+
 function renderTrainerView() {
     const content = $('trainerContent');
-    if (!content) return;
+    const agg = $('trainerAggregate');
+    if (!content || !agg) return;
     content.innerHTML = '';
+    agg.innerHTML = '';
+
+    populateStudentFilter();
+
+    const classFilter = $('trainerClassFilter')?.value || 'all';
+    const studentFilter = $('trainerStudentFilter')?.value || 'all';
 
     const caseIds = Object.keys(CASE_DATA);
-    let hasAnyHistory = false;
+
+    const allFiltered = [];
+    caseIds.forEach(caseId => {
+        const list = (AppState.trainingHistory[caseId] || []).filter(s => {
+            if (classFilter !== 'all' && s.classId !== classFilter) return false;
+            if (studentFilter !== 'all' && s.student !== studentFilter) return false;
+            return true;
+        });
+        list.forEach(s => allFiltered.push({ ...s, caseId }));
+    });
+
+    const deductionTypeMap = {
+        'too-early': '过早',
+        'too-late': '过晚',
+        missed: '漏做',
+        'should-not-do': '不该做',
+        repeated: '重复操作'
+    };
+
+    const deductionTypeCount = {};
+    const deductionDescCount = {};
+    const missedClueCount = {};
+    let totalScore = 0;
+
+    allFiltered.forEach(s => {
+        totalScore += s.score;
+        (s.deductions || []).forEach(d => {
+            deductionTypeCount[d.type] = (deductionTypeCount[d.type] || 0) + 1;
+            const key = `${deductionTypeMap[d.type] || d.type}：${d.desc}`;
+            deductionDescCount[key] = (deductionDescCount[key] || 0) + 1;
+        });
+        (s.missedClues || []).forEach(c => {
+            missedClueCount[c] = (missedClueCount[c] || 0) + 1;
+        });
+    });
+
+    function topEntries(obj, n = 5) {
+        return Object.entries(obj)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, n);
+    }
+
+    const avgScore = allFiltered.length > 0 ? Math.round(totalScore / allFiltered.length) : '--';
+
+    agg.innerHTML = `
+        <div class="agg-card">
+            <div class="agg-card-title">筛选后样本</div>
+            <div class="agg-value">${allFiltered.length}<span style="font-size:14px;color:var(--text-muted);"> 次</span></div>
+        </div>
+        <div class="agg-card">
+            <div class="agg-card-title">平均得分</div>
+            <div class="agg-value" style="color:${
+                typeof avgScore === 'number'
+                    ? avgScore >= 80 ? 'var(--accent-green)'
+                        : avgScore >= 60 ? 'var(--accent-orange)'
+                        : 'var(--accent-red)'
+                    : 'var(--text-muted)'
+            }">${typeof avgScore === 'number' ? avgScore + '分' : avgScore}</div>
+        </div>
+        <div class="agg-card">
+            <div class="agg-card-title">常见扣分项 Top 5</div>
+            <div class="agg-list">
+                ${topEntries(deductionDescCount, 5).length === 0
+                    ? '<span style="color:var(--text-muted);">暂无数据</span>'
+                    : topEntries(deductionDescCount, 5).map(([k, v], i) =>
+                        `<div><span class="rank">${i + 1}</span>${k}<span class="count">${v}次</span></div>`
+                      ).join('')
+                }
+            </div>
+        </div>
+        <div class="agg-card">
+            <div class="agg-card-title">高频遗漏线索 Top 5</div>
+            <div class="agg-list">
+                ${topEntries(missedClueCount, 5).length === 0
+                    ? '<span style="color:var(--text-muted);">暂无数据</span>'
+                    : topEntries(missedClueCount, 5).map(([k, v], i) =>
+                        `<div><span class="rank">${i + 1}</span>${k}<span class="count">${v}次</span></div>`
+                      ).join('')
+                }
+            </div>
+        </div>
+    `;
+
+    let hasAny = false;
 
     caseIds.forEach(caseId => {
         const caseData = CASE_DATA[caseId];
-        const history = AppState.trainingHistory[caseId] || [];
+        const filteredList = (AppState.trainingHistory[caseId] || []).filter(s => {
+            if (classFilter !== 'all' && s.classId !== classFilter) return false;
+            if (studentFilter !== 'all' && s.student !== studentFilter) return false;
+            return true;
+        });
 
         const section = document.createElement('div');
         section.className = 'trainer-case-section';
 
         const title = document.createElement('div');
         title.className = 'trainer-case-title';
-        title.textContent = `${caseData.icon} ${caseData.title}`;
+        const caseAvg = filteredList.length > 0
+            ? Math.round(filteredList.reduce((s, r) => s + r.score, 0) / filteredList.length)
+            : '--';
+        title.textContent = `${caseData.icon} ${caseData.title} （${filteredList.length}条，平均：${typeof caseAvg === 'number' ? caseAvg + '分' : caseAvg}）`;
         section.appendChild(title);
 
-        if (history.length === 0) {
+        if (filteredList.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'trainer-empty';
-            empty.textContent = '暂无训练记录';
+            empty.textContent = '此筛选条件下暂无记录';
             section.appendChild(empty);
         } else {
-            hasAnyHistory = true;
-            history.slice(0, 5).forEach(session => {
+            hasAny = true;
+            filteredList.slice(0, 8).forEach(session => {
                 const row = document.createElement('div');
                 row.className = 'trainer-session';
 
                 const dateStr = new Date(session.date).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-
                 const scoreClass = session.score >= 80 ? 'high' : session.score >= 60 ? 'mid' : 'low';
 
                 let deductionsHtml = '<strong>扣分项：</strong>';
@@ -1580,6 +1747,12 @@ function renderTrainerView() {
                 if (session.partialClues && session.partialClues.length > 0) {
                     cluesHtml += `<br>部分识别：${session.partialClues.join('、')}`;
                 }
+                if (session.student) {
+                    cluesHtml += `<br><strong>学员：</strong>${session.student}`;
+                }
+                if (session.className) {
+                    cluesHtml += ` · <strong>班级：</strong>${session.className}`;
+                }
 
                 row.innerHTML = `
                     <div class="trainer-session-date">${dateStr}<br>${session.duration || 0}分钟</div>
@@ -1594,8 +1767,8 @@ function renderTrainerView() {
         content.appendChild(section);
     });
 
-    if (!hasAnyHistory) {
-        content.innerHTML = '<div class="trainer-empty">暂无任何训练记录，完成培训后记录会自动保存</div>';
+    if (!hasAny) {
+        // Keep per-case sections with empty messages; they are useful
     }
 
     $('trainerModal').classList.add('active');
@@ -1698,6 +1871,195 @@ function fallbackCopy(text) {
     document.body.removeChild(textarea);
 }
 
+function renderCompareMode(caseData, actionResults) {
+    const tableEl = $('compareTable');
+    if (!tableEl) return;
+    tableEl.innerHTML = '';
+
+    const idealActions = safeGet(caseData, 'scoring.idealActions', []);
+    const actionArr = actionResults || [];
+
+    const merged = [];
+    const usedIndex = new Set();
+
+    function findActionResult(idealDesc, acceptedEvals) {
+        for (let i = 0; i < actionArr.length; i++) {
+            if (usedIndex.has(i)) continue;
+            const r = actionArr[i];
+            if (r.desc === idealDesc && acceptedEvals.includes(r.eval)) {
+                usedIndex.add(i);
+                return r;
+            }
+        }
+        return null;
+    }
+
+    idealActions.sort((a, b) => a.idealTime - b.idealTime).forEach(ideal => {
+        const accepted = ['good', 'too-early', 'too-late'];
+        let matched = findActionResult(ideal.desc, accepted);
+
+        let rowType = 'missed';
+        if (matched) {
+            rowType = matched.eval;
+        } else {
+            matched = findActionResult(ideal.desc, ['missed']);
+        }
+
+        merged.push({
+            sortKey: ideal.idealTime,
+            ideal,
+            student: matched,
+            type: rowType
+        });
+    });
+
+    actionArr.forEach((r, idx) => {
+        if (usedIndex.has(idx)) return;
+        const sortKey = r.time != null ? r.time : 99999;
+        merged.push({
+            sortKey,
+            ideal: null,
+            student: r,
+            type: 'extra_' + (r.eval || 'neutral')
+        });
+    });
+
+    merged.sort((a, b) => a.sortKey - b.sortKey);
+    merged.forEach((m, i) => { m._seq = i + 1; });
+
+    const header = document.createElement('div');
+    header.className = 'compare-row header';
+    header.innerHTML = `
+        <div>#</div>
+        <div>标准流程</div>
+        <div>学员操作</div>
+        <div>讲评标签</div>
+    `;
+    tableEl.appendChild(header);
+
+    const tagTextMap = {
+        good: { text: '✓ 匹配正确', cls: 'good', hl: 'highlight-good' },
+        'too-early': { text: '⚠ 操作过早', cls: 'too-early', hl: 'highlight-warn' },
+        'too-late': { text: '✗ 操作过晚', cls: 'too-late', hl: 'highlight-bad' },
+        missed: { text: '✗ 漏做', cls: 'missed', hl: 'highlight-bad' },
+        'should-not-do': { text: '🚫 不该做', cls: 'should-not-do', hl: 'highlight-bad' },
+        repeated: { text: '🔁 重复操作', cls: 'repeated', hl: 'highlight-repeat' },
+        neutral: { text: '— 附加操作', cls: 'extra', hl: '' }
+    };
+
+    merged.forEach(row => {
+        const ideal = row.ideal;
+        const stu = row.student;
+        const evalType = stu ? stu.eval : 'missed';
+        const tInfo = tagTextMap[evalType] || tagTextMap.neutral;
+
+        const rowEl = document.createElement('div');
+        rowEl.className = `compare-row ${tInfo.hl || ''}`;
+
+        const meta = stu ? (ACTION_META[stu.action] || { name: stu.desc, icon: '📌' }) : null;
+        const idealMeta = ideal ? (ACTION_META[ideal.action] || { name: ideal.desc, icon: '📌' }) : null;
+
+        const idealHtml = ideal
+            ? `<div class="compare-col-label">最佳 ${formatTime(ideal.idealTime)} · 窗口 [${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}]</div>
+               <div class="compare-col-action"><span class="icon">${idealMeta.icon || '📌'}</span>${ideal.desc}</div>`
+            : `<div class="std-empty">（无对应标准步骤）</div>`;
+
+        let studentHtml;
+        if (stu) {
+            const eventTag = stu.relatedEvent ? `<div class="replay-event-tag" style="display:inline-block;margin-top:4px;">📍 ${stu.relatedEvent}</div>` : '';
+            const timePart = stu.time != null
+                ? `<div class="compare-col-label">学员 ${formatTime(stu.time)}</div>`
+                : `<div class="compare-col-label">未执行</div>`;
+            studentHtml = `${timePart}
+                <div class="compare-col-action"><span class="icon">${meta?.icon || '📌'}</span>${stu.desc}</div>
+                ${stu.deductionReason ? `<div style="color:var(--accent-red);font-size:11px;margin-top:4px;">${stu.deductionReason}</div>` : ''}
+                ${eventTag}`;
+        } else {
+            studentHtml = `<div class="stu-empty">未执行此操作</div>`;
+        }
+
+        const tagHtml = `<div class="compare-col-tag">
+            <span class="cmp-tag standard" style="margin-right:4px;">标准</span>
+            <span class="cmp-tag ${tInfo.cls}">${tInfo.text}</span>
+        </div>`;
+
+        rowEl.innerHTML = `
+            <div><strong>${row._seq}</strong></div>
+            <div>${idealHtml}</div>
+            <div>${studentHtml}</div>
+            <div>${tagHtml}</div>
+        `;
+        tableEl.appendChild(rowEl);
+    });
+}
+
+function openInsertEventDialog() {
+    const caseData = CASE_DATA[AppState.currentCase];
+    if (!caseData) {
+        showToast('错误', '请先开始一个案例', 'error');
+        return;
+    }
+
+    const eventOptions = [
+        { v: 'temp_rise', t: '🌡️ 温度异常（供风+3°C，持续）', desc: '手动插入：供风温度异常上升', tempEffect: 3, deviceChange: null, doorLogs: null },
+        { v: 'temp_drop', t: '❄️ 温度过冷（供风-3°C）', desc: '手动插入：供风温度异常下降', tempEffect: -3, deviceChange: null, doorLogs: null },
+        { v: 'door_open', t: '🚪 门磁异常开门', desc: '手动插入：门磁记录异常打开', tempEffect: 1, deviceChange: { door: 'open' },
+          doorLogs: [{ event: '手动模拟：异常开门', type: 'open' }, { event: '手动模拟：数秒后自动关门', type: 'close' }] },
+        { v: 'comm_loss', t: '📡 通讯中断', desc: '手动插入：设备通讯断开', tempEffect: 0, deviceChange: { comm: 'offline' }, doorLogs: null },
+        { v: 'comm_back', t: '📶 通讯恢复', desc: '手动插入：设备通讯恢复', tempEffect: 0, deviceChange: { comm: 'online' }, doorLogs: null },
+        { v: 'power_loss', t: '⚡ 供电中断', desc: '手动插入：外接电源断开', tempEffect: 2, deviceChange: { power: 'lost', unit: 'standby' }, doorLogs: null },
+        { v: 'power_back', t: '🔌 供电恢复', desc: '手动插入：外接电源恢复', tempEffect: -2, deviceChange: { power: 'normal', unit: 'running' }, doorLogs: null }
+    ];
+
+    const optionsHtml = eventOptions.map((o, i) =>
+        `<label class="manual-event-option" style="display:block;padding:8px 10px;margin-bottom:6px;background:var(--bg-card);border:1px solid var(--border-color);border-radius:6px;cursor:pointer;">
+            <input type="radio" name="manualEvent" value="${o.v}" ${i === 0 ? 'checked' : ''} style="margin-right:8px;">
+            <strong>${o.t}</strong>
+            <div style="margin-left:24px;font-size:11px;color:var(--text-muted);margin-top:2px;">${o.desc}</div>
+        </label>`
+    ).join('');
+
+    const extra = `
+        <div style="margin-top:12px;">
+            <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;font-weight:600;">选择要插入的事件类型：</div>
+            ${optionsHtml}
+        </div>
+        <input type="hidden" id="_manualEventData" value='${JSON.stringify(eventOptions)}'>
+    `;
+
+    showModal('手动插入事件', '选择一个事件立即插入当前模拟时间。事件会立刻生效并进入事件流、回放和评分。', () => {
+        const selected = document.querySelector('input[name="manualEvent"]:checked');
+        if (!selected) return;
+        const eventData = JSON.parse($('_manualEventData').value || '[]');
+        const chosen = eventData.find(o => o.v === selected.value);
+        if (!chosen) return;
+        insertManualEvent(chosen);
+    }, extra);
+}
+
+function insertManualEvent(evData) {
+    const caseData = CASE_DATA[AppState.currentCase];
+    if (!caseData) return;
+
+    const newEvent = {
+        time: AppState.simTime,
+        title: evData.t.replace(/^[^\s]+\s/, ''),
+        level: 'warning',
+        description: evData.desc + '（教员手动插入）',
+        tempEffect: evData.tempEffect || 0,
+        clueId: null,
+        deviceChange: evData.deviceChange || null,
+        doorLogs: evData.doorLogs || null,
+        _manual: true
+    };
+
+    const evIndex = caseData.events.length;
+    AppState.eventTriggered[evIndex] = true;
+    triggerEvent(newEvent, evIndex);
+
+    showToast('事件已插入', `${evData.desc}`, 'warning');
+}
+
 function init() {
     AppState.clockInterval = setInterval(updateClock, 1000);
     updateClock();
@@ -1715,11 +2077,28 @@ function init() {
         $('trainerModal').classList.remove('active');
     });
     $('btnExport').addEventListener('click', exportReviewSummary);
+    $('btnInsertEvent').addEventListener('click', openInsertEventDialog);
 
     $('trainerModal').addEventListener('click', (e) => {
         if (e.target === $('trainerModal')) {
             $('trainerModal').classList.remove('active');
         }
+    });
+
+    $('trainerClassFilter')?.addEventListener('change', renderTrainerView);
+    $('trainerStudentFilter')?.addEventListener('change', renderTrainerView);
+
+    $('classSelect')?.addEventListener('change', (e) => {
+        AppState.currentClass = e.target.value;
+    });
+
+    $('studentName')?.addEventListener('change', (e) => {
+        const v = e.target.value.trim();
+        AppState.currentStudent = v || '匿名学员';
+    });
+    $('studentName')?.addEventListener('input', (e) => {
+        const v = e.target.value.trim();
+        AppState.currentStudent = v || '匿名学员';
     });
 }
 

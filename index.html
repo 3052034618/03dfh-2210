@@ -22,7 +22,14 @@
             <span class="subtitle">冷藏集装箱运维培训模拟器 v1.0</span>
         </div>
         <div class="header-right">
-            <span id="userInfo" class="user-info">学员：新调度员</span>
+            <div class="user-settings">
+                <select id="classSelect" class="user-select" title="班级">
+                    <option value="class1">冷链一班</option>
+                    <option value="class2">冷链二班</option>
+                    <option value="class3">物流精英班</option>
+                </select>
+                <input id="studentName" class="student-input" type="text" placeholder="学员姓名" title="学员姓名" value="新调度员">
+            </div>
             <span id="clock" class="clock">--:--:--</span>
         </div>
     </header>
@@ -91,6 +98,7 @@
                     <div class="sim-controls">
                         <button id="btnPause" class="sim-ctrl-btn" title="暂停/继续">⏸</button>
                         <button id="btnFastForward" class="sim-ctrl-btn" title="快进到下一条事件">⏩</button>
+                        <button id="btnInsertEvent" class="sim-ctrl-btn" title="教员手动插事件">＋</button>
                     </div>
                     <div class="status-indicator">
                         <span class="status-dot" id="containerStatusDot"></span>
@@ -309,6 +317,7 @@
                 <button class="tab-btn active" data-tab="clues">🔍 线索分析</button>
                 <button class="tab-btn" data-tab="timing">⏱️ 处置时机</button>
                 <button class="tab-btn" data-tab="actions">📋 操作回放</button>
+                <button class="tab-btn" data-tab="compare">⚖️ 对比讲评</button>
                 <button class="tab-btn" data-tab="scripts">💬 标准话术</button>
             </div>
 
@@ -343,6 +352,13 @@
                         <div class="script-box" id="scriptReport"></div>
                     </div>
                 </div>
+                <div class="tab-pane" id="tab-compare">
+                    <div class="compare-header">
+                        <h3>⚖️ 学员操作 vs 标准流程 · 对比讲评</h3>
+                        <p class="compare-hint">绿色=匹配正确 · 黄色=过早 · 红色=过晚/漏做/不该做 · 紫色=重复</p>
+                    </div>
+                    <div class="compare-table" id="compareTable"></div>
+                </div>
             </div>
         </section>
     </main>
@@ -365,12 +381,30 @@
     </div>
 
     <div id="trainerModal" class="modal">
-        <div class="modal-content modal-lg">
+        <div class="modal-content modal-xl">
             <div class="modal-header">
-                <h3>📊 教员视角 - 训练记录</h3>
+                <h3>📊 教员视角 - 训练记录与分析</h3>
                 <button class="modal-close" id="trainerClose">×</button>
             </div>
             <div class="modal-body">
+                <div class="trainer-filters">
+                    <div class="filter-group">
+                        <label>班级：</label>
+                        <select id="trainerClassFilter" class="trainer-filter-select">
+                            <option value="all">全部班级</option>
+                            <option value="class1">冷链一班</option>
+                            <option value="class2">冷链二班</option>
+                            <option value="class3">物流精英班</option>
+                        </select>
+                    </div>
+                    <div class="filter-group">
+                        <label>学员：</label>
+                        <select id="trainerStudentFilter" class="trainer-filter-select">
+                            <option value="all">全部学员</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="trainerAggregate" class="trainer-aggregate"></div>
                 <div id="trainerContent"></div>
             </div>
         </div>
