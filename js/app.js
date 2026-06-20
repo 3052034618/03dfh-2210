@@ -22,7 +22,9 @@ const AppState = {
     _fastForwarding: false,
     lastReviewResult: null,
     currentClass: 'class1',
-    currentStudent: '新调度员'
+    currentStudent: '新调度员',
+    manualTempOffset: 0,
+    manualEvents: []
 };
 
 function $(id) { return document.getElementById(id); }
@@ -242,6 +244,7 @@ function simTick() {
             tempDelta += ev.tempEffect || 0;
         }
     });
+    tempDelta += AppState.manualTempOffset || 0;
     const targetSupply = tempDelta + (Math.random() - 0.5) * 0.3;
     const targetReturn = targetSupply + 0.8 + (Math.random() - 0.5) * 0.3;
     AppState.currentTemp.supply += (targetSupply - AppState.currentTemp.supply) * 0.15;
@@ -1532,6 +1535,7 @@ function fastForward() {
                 tempDelta += ev.tempEffect || 0;
             }
         });
+        tempDelta += AppState.manualTempOffset || 0;
         const targetSupply = tempDelta + (Math.random() - 0.5) * 0.3;
         const targetReturn = targetSupply + 0.8 + (Math.random() - 0.5) * 0.3;
         AppState.currentTemp.supply += (targetSupply - AppState.currentTemp.supply) * 0.15;
