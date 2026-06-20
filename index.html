@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>冷链智训 - 冷藏集装箱运维培训模拟器</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <header class="app-header">
+        <div class="header-left">
+            <div class="logo">
+                <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+                    <rect x="2" y="6" width="28" height="22" rx="2" stroke="#00d4ff" stroke-width="2"/>
+                    <rect x="6" y="10" width="20" height="14" rx="1" fill="#0a1628" stroke="#00d4ff" stroke-width="1"/>
+                    <line x1="10" y1="14" x2="22" y2="14" stroke="#00d4ff" stroke-width="1" opacity="0.5"/>
+                    <line x1="10" y1="18" x2="18" y2="18" stroke="#00d4ff" stroke-width="1" opacity="0.5"/>
+                    <circle cx="26" cy="9" r="3" fill="#00ff88"/>
+                </svg>
+                <span>冷链智训</span>
+            </div>
+            <span class="subtitle">冷藏集装箱运维培训模拟器 v1.0</span>
+        </div>
+        <div class="header-right">
+            <span id="userInfo" class="user-info">学员：新调度员</span>
+            <span id="clock" class="clock">--:--:--</span>
+        </div>
+    </header>
+
+    <main id="app" class="app-main">
+        <section id="page-lobby" class="page active">
+            <div class="page-header">
+                <h1>案例大厅</h1>
+                <p class="page-desc">选择一个案例开始培训，不同场景涵盖冷链物流中常见的异常情况</p>
+            </div>
+            
+            <div class="stats-bar">
+                <div class="stat-item">
+                    <span class="stat-label">已完成案例</span>
+                    <span class="stat-value" id="completedCount">0</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-label">平均得分</span>
+                    <span class="stat-value" id="avgScore">--</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-label">累计训练时长</span>
+                    <span class="stat-value" id="totalTime">0分钟</span>
+                </div>
+            </div>
+
+            <div class="filter-bar">
+                <div class="filter-group">
+                    <label>难度等级：</label>
+                    <button class="filter-btn active" data-filter="all">全部</button>
+                    <button class="filter-btn" data-filter="easy">入门</button>
+                    <button class="filter-btn" data-filter="medium">进阶</button>
+                    <button class="filter-btn" data-filter="hard">挑战</button>
+                </div>
+                <div class="filter-group">
+                    <label>场景类型：</label>
+                    <button class="filter-btn active" data-filter="type-all">全部</button>
+                    <button class="filter-btn" data-filter="type-sea">海运</button>
+                    <button class="filter-btn" data-filter="type-road">公路</button>
+                    <button class="filter-btn" data-filter="type-equipment">设备</button>
+                </div>
+            </div>
+
+            <div id="caseGrid" class="case-grid"></div>
+        </section>
+
+        <section id="page-monitor" class="page">
+            <div class="monitor-header">
+                <div class="monitor-title-group">
+                    <button id="backToLobby" class="back-btn">← 返回大厅</button>
+                    <div>
+                        <h2 id="caseTitle">案例名称</h2>
+                        <div class="case-meta">
+                            <span id="caseDifficulty" class="difficulty-badge">难度</span>
+                            <span id="caseScenario" class="scenario-tag">场景</span>
+                            <span class="time-elapsed">训练时长：<span id="elapsedTime">00:00</span></span>
+                        </div>
+                    </div>
+                </div>
+                <div class="monitor-status">
+                    <div class="status-indicator">
+                        <span class="status-dot" id="containerStatusDot"></span>
+                        <span id="containerStatusText">运行中</span>
+                    </div>
+                    <div class="event-count">
+                        待处理事件：<span id="pendingEvents" class="event-badge">0</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="monitor-layout">
+                <div class="monitor-main">
+                    <div class="panel temp-panel">
+                        <div class="panel-header">
+                            <h3>📊 温度监控曲线</h3>
+                            <div class="temp-legend">
+                                <span class="legend-item"><span class="legend-color legend-supply"></span>供风温度</span>
+                                <span class="legend-item"><span class="legend-color legend-return"></span>回风温度</span>
+                                <span class="legend-item"><span class="legend-color legend-setpoint"></span>设定值</span>
+                                <span class="legend-item"><span class="legend-color legend-alarm"></span>报警阈值</span>
+                            </div>
+                        </div>
+                        <div class="panel-body">
+                            <canvas id="tempChart" width="800" height="280"></canvas>
+                            <div class="temp-readouts">
+                                <div class="readout-item">
+                                    <span class="readout-label">当前供风</span>
+                                    <span class="readout-value" id="currentSupply">-18.0°C</span>
+                                </div>
+                                <div class="readout-item">
+                                    <span class="readout-label">当前回风</span>
+                                    <span class="readout-value" id="currentReturn">-17.2°C</span>
+                                </div>
+                                <div class="readout-item">
+                                    <span class="readout-label">设定温度</span>
+                                    <span class="readout-value" id="setPoint">-18.0°C</span>
+                                </div>
+                                <div class="readout-item">
+                                    <span class="readout-label">湿度</span>
+                                    <span class="readout-value" id="humidity">85%</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="panel-row">
+                        <div class="panel location-panel">
+                            <div class="panel-header">
+                                <h3>📍 定位轨迹与交接节点</h3>
+                            </div>
+                            <div class="panel-body">
+                                <div id="mapContainer" class="map-container">
+                                    <svg id="mapSvg" viewBox="0 0 500 200" width="100%" height="100%">
+                                        <defs>
+                                            <pattern id="grid" width="25" height="25" patternUnits="userSpaceOnUse">
+                                                <path d="M 25 0 L 0 0 0 25" fill="none" stroke="#1a3a5c" stroke-width="0.5"/>
+                                            </pattern>
+                                        </defs>
+                                        <rect width="500" height="200" fill="url(#grid)"/>
+                                        <path id="routePath" d="" fill="none" stroke="#00d4ff" stroke-width="3" stroke-dasharray="5,3" opacity="0.8"/>
+                                        <g id="checkpoints"></g>
+                                        <circle id="truckMarker" cx="0" cy="0" r="8" fill="#00ff88" stroke="#fff" stroke-width="2"/>
+                                        <text id="truckLabel" x="0" y="-15" text-anchor="middle" fill="#00ff88" font-size="10" font-weight="bold">当前位置</text>
+                                    </svg>
+                                </div>
+                                <div class="timeline" id="timeline"></div>
+                            </div>
+                        </div>
+
+                        <div class="panel door-panel">
+                            <div class="panel-header">
+                                <h3>🚪 门磁与设备状态</h3>
+                            </div>
+                            <div class="panel-body">
+                                <div class="door-status-grid">
+                                    <div class="door-status-item">
+                                        <div class="door-icon" id="doorIcon">🚪</div>
+                                        <div class="door-info">
+                                            <span class="door-label">箱门状态</span>
+                                            <span class="door-value" id="doorStatus">关闭</span>
+                                        </div>
+                                    </div>
+                                    <div class="door-status-item">
+                                        <div class="door-icon">⚡</div>
+                                        <div class="door-info">
+                                            <span class="door-label">供电状态</span>
+                                            <span class="door-value" id="powerStatus">正常</span>
+                                        </div>
+                                    </div>
+                                    <div class="door-status-item">
+                                        <div class="door-icon">📡</div>
+                                        <div class="door-info">
+                                            <span class="door-label">通讯状态</span>
+                                            <span class="door-value" id="commStatus">在线</span>
+                                        </div>
+                                    </div>
+                                    <div class="door-status-item">
+                                        <div class="door-icon">⚙️</div>
+                                        <div class="door-info">
+                                            <span class="door-label">机组运行</span>
+                                            <span class="door-value" id="unitStatus">运行</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="door-log">
+                                    <h4>门磁记录</h4>
+                                    <div id="doorLogList" class="door-log-list"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="monitor-side">
+                    <div class="panel event-panel">
+                        <div class="panel-header">
+                            <h3>🔔 事件推送</h3>
+                            <span class="pulse-indicator" id="pulseIndicator"></span>
+                        </div>
+                        <div class="panel-body">
+                            <div id="eventFeed" class="event-feed"></div>
+                        </div>
+                    </div>
+
+                    <div class="panel action-panel">
+                        <div class="panel-header">
+                            <h3>🎯 操作面板</h3>
+                            <span class="action-hint">选择最合适的处置方式</span>
+                        </div>
+                        <div class="panel-body">
+                            <div class="action-buttons">
+                                <button class="action-btn action-call" data-action="call_driver">
+                                    <span class="action-icon">📞</span>
+                                    <span class="action-text">联系司机</span>
+                                    <span class="action-desc">确认现场情况</span>
+                                </button>
+                                <button class="action-btn action-power" data-action="notify_station">
+                                    <span class="action-icon">🔌</span>
+                                    <span class="action-text">通知场站插电</span>
+                                    <span class="action-desc">安排外接电源</span>
+                                </button>
+                                <button class="action-btn action-observe" data-action="mark_observe">
+                                    <span class="action-icon">👁️</span>
+                                    <span class="action-text">标记观察</span>
+                                    <span class="action-desc">暂不处置，持续监控</span>
+                                </button>
+                                <button class="action-btn action-escalate" data-action="escalate">
+                                    <span class="action-icon">⚠️</span>
+                                    <span class="action-text">升级客服</span>
+                                    <span class="action-desc">通知客户/上级</span>
+                                </button>
+                                <button class="action-btn action-report" data-action="generate_report">
+                                    <span class="action-icon">📝</span>
+                                    <span class="action-text">生成事件说明</span>
+                                    <span class="action-desc">记录归档</span>
+                                </button>
+                                <button class="action-btn action-finish" data-action="finish">
+                                    <span class="action-icon">✅</span>
+                                    <span class="action-text">结束培训</span>
+                                    <span class="action-desc">完成并查看复盘</span>
+                                </button>
+                            </div>
+                            <div class="action-history">
+                                <h4>已执行操作</h4>
+                                <div id="actionHistory" class="action-history-list"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="page-review" class="page">
+            <div class="review-header">
+                <button id="backToLobby2" class="back-btn">← 返回大厅</button>
+                <h2>培训复盘与评分</h2>
+                <button id="retryCase" class="retry-btn">🔄 重新训练</button>
+            </div>
+
+            <div class="review-score-section">
+                <div class="score-ring-container">
+                    <svg class="score-ring" viewBox="0 0 200 200">
+                        <circle cx="100" cy="100" r="85" fill="none" stroke="#1a3a5c" stroke-width="15"/>
+                        <circle id="scoreArc" cx="100" cy="100" r="85" fill="none" stroke="url(#scoreGradient)" stroke-width="15" 
+                                stroke-linecap="round" stroke-dasharray="534" stroke-dashoffset="534" transform="rotate(-90 100 100)"/>
+                        <defs>
+                            <linearGradient id="scoreGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                                <stop offset="0%" stop-color="#00d4ff"/>
+                                <stop offset="100%" stop-color="#00ff88"/>
+                            </linearGradient>
+                        </defs>
+                    </svg>
+                    <div class="score-center">
+                        <span class="score-number" id="finalScore">0</span>
+                        <span class="score-label">综合得分</span>
+                        <span class="score-rank" id="scoreRank">--</span>
+                    </div>
+                </div>
+                <div class="score-breakdown">
+                    <h3>评分维度</h3>
+                    <div class="breakdown-list" id="scoreBreakdown"></div>
+                    <div class="case-info-summary">
+                        <div class="info-row"><span>案例名称：</span><span id="reviewCaseName">--</span></div>
+                        <div class="info-row"><span>训练时长：</span><span id="reviewDuration">--</span></div>
+                        <div class="info-row"><span>执行操作数：</span><span id="reviewActionCount">--</span></div>
+                        <div class="info-row"><span>事件响应数：</span><span id="reviewEventCount">--</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="review-detail-tabs">
+                <button class="tab-btn active" data-tab="clues">🔍 线索分析</button>
+                <button class="tab-btn" data-tab="timing">⏱️ 处置时机</button>
+                <button class="tab-btn" data-tab="actions">📋 操作回放</button>
+                <button class="tab-btn" data-tab="scripts">💬 标准话术</button>
+            </div>
+
+            <div class="review-detail-content">
+                <div class="tab-pane active" id="tab-clues">
+                    <div class="clue-list" id="clueList"></div>
+                </div>
+                <div class="tab-pane" id="tab-timing">
+                    <div class="timing-chart-container">
+                        <canvas id="timingChart" width="900" height="300"></canvas>
+                    </div>
+                    <div class="timing-analysis" id="timingAnalysis"></div>
+                </div>
+                <div class="tab-pane" id="tab-actions">
+                    <div class="action-replay" id="actionReplay"></div>
+                </div>
+                <div class="tab-pane" id="tab-scripts">
+                    <div class="script-section">
+                        <h3>📞 联系司机 - 标准话术</h3>
+                        <div class="script-box" id="scriptCallDriver"></div>
+                    </div>
+                    <div class="script-section">
+                        <h3>🔌 通知场站 - 标准话术</h3>
+                        <div class="script-box" id="scriptNotifyStation"></div>
+                    </div>
+                    <div class="script-section">
+                        <h3>⚠️ 升级客服 - 标准话术</h3>
+                        <div class="script-box" id="scriptEscalate"></div>
+                    </div>
+                    <div class="script-section">
+                        <h3>📝 事件说明 - 标准模板</h3>
+                        <div class="script-box" id="scriptReport"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div id="actionModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="modalTitle">操作确认</h3>
+                <button class="modal-close" id="modalClose">×</button>
+            </div>
+            <div class="modal-body">
+                <p id="modalMessage">确认执行此操作？</p>
+                <div id="modalExtra"></div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn-secondary" id="modalCancel">取消</button>
+                <button class="btn-primary" id="modalConfirm">确认执行</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toastContainer" class="toast-container"></div>
+
+    <script src="js/data.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>
