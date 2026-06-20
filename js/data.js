@@ -167,6 +167,16 @@ const CASE_DATA = {
             }
         ],
         scoring: {
+            clueActionMap: {
+                clue1: ['mark_observe'],
+                clue2: ['mark_observe'],
+                clue3: ['call_driver', 'notify_station'],
+                clue4: ['notify_station'],
+                clue5: ['escalate'],
+                clue6: ['notify_station'],
+                clue7: ['call_driver'],
+                clue8: ['generate_report', 'escalate']
+            },
             idealActions: [
                 { action: 'call_driver', eventTime: 5, idealTime: 6, window: [4, 8], weight: 15, desc: '联系船代/码头确认供电情况' },
                 { action: 'notify_station', eventTime: 6, idealTime: 6, window: [5, 9], weight: 25, desc: '立即通知场站安排插电' },
@@ -174,7 +184,8 @@ const CASE_DATA = {
                 { action: 'mark_observe', eventTime: 1, idealTime: 3, window: [1, 5], weight: 5, desc: '对早期温度波动标记观察' },
                 { action: 'escalate', eventTime: 8, idealTime: 9, window: [7, 12], weight: 20, desc: '温度超限后升级通知客户' },
                 { action: 'generate_report', eventTime: 14, idealTime: 14, window: [12, 16], weight: 20, desc: '记录完整事件经过并生成说明' }
-            ]
+            ],
+            forbiddenActions: []
         },
         scripts: {
             callDriver: [
@@ -286,7 +297,11 @@ const CASE_DATA = {
                 content: '门磁记录显示09:48-09:50期间箱门被开启，时长约2分钟。此时段车辆处于行驶状态（G1503高速公路）。',
                 tempEffect: 1.0,
                 clueId: 'clue3',
-                suggestActionTime: 2
+                suggestActionTime: 2,
+                doorLogs: [
+                    { event: '行驶途中异常开门（系统检测）', type: 'open' },
+                    { event: '行驶途中关门（约2分钟）', type: 'close' }
+                ]
             },
             {
                 time: 4,
@@ -311,7 +326,10 @@ const CASE_DATA = {
                 title: '门店B关门记录',
                 content: '门店B卸货完成，箱门关闭。本次开门时长45分钟，温度-19.8°C。',
                 tempEffect: 0,
-                clueId: null
+                clueId: null,
+                doorLogs: [
+                    { event: '门店B卸货完成关门（共45分钟）', type: 'close' }
+                ]
             },
             {
                 time: 7,
@@ -320,7 +338,11 @@ const CASE_DATA = {
                 content: '车辆离开门店B后行驶约8分钟，门磁再次触发开启信号，持续约3分钟。',
                 tempEffect: 1.2,
                 clueId: 'clue6',
-                suggestActionTime: 7
+                suggestActionTime: 7,
+                doorLogs: [
+                    { event: '行驶途中再次异常开门！', type: 'open' },
+                    { event: '行驶途中关门（约3分钟）', type: 'close' }
+                ]
             },
             {
                 time: 9,
@@ -399,6 +421,16 @@ const CASE_DATA = {
             }
         ],
         scoring: {
+            clueActionMap: {
+                clue1: ['mark_observe'],
+                clue2: ['mark_observe'],
+                clue3: ['call_driver'],
+                clue4: ['mark_observe', 'call_driver'],
+                clue5: ['mark_observe'],
+                clue6: ['call_driver'],
+                clue7: ['escalate', 'call_driver'],
+                clue8: ['generate_report']
+            },
             idealActions: [
                 { action: 'call_driver', eventTime: 2, idealTime: 3, window: [2, 4], weight: 20, desc: '发现首次行驶中开门立即联系司机核实' },
                 { action: 'mark_observe', eventTime: 4, idealTime: 4, window: [3, 5], weight: 10, desc: '标记观察门店B超时卸货的影响' },
@@ -406,7 +438,8 @@ const CASE_DATA = {
                 { action: 'escalate', eventTime: 9, idealTime: 10, window: [8, 12], weight: 20, desc: '温度超限后升级汇报，必要时通知客户' },
                 { action: 'mark_observe', eventTime: 1, idealTime: 2, window: [0, 3], weight: 5, desc: '初始阶段标记观察配送状态' },
                 { action: 'generate_report', eventTime: 11, idealTime: 12, window: [10, 14], weight: 20, desc: '生成违规事件报告并附处罚建议' }
-            ]
+            ],
+            forbiddenActions: []
         },
         scripts: {
             callDriver: [
@@ -632,13 +665,25 @@ const CASE_DATA = {
             }
         ],
         scoring: {
+            clueActionMap: {
+                clue1: ['mark_observe'],
+                clue2: ['mark_observe'],
+                clue3: ['mark_observe'],
+                clue4: ['mark_observe'],
+                clue5: ['mark_observe'],
+                clue6: ['mark_observe'],
+                clue7: ['call_driver'],
+                clue8: ['generate_report']
+            },
             idealActions: [
                 { action: 'mark_observe', eventTime: 1, idealTime: 2, window: [1, 3], weight: 20, desc: '初期标记观察，不急于行动' },
                 { action: 'call_driver', eventTime: 6, idealTime: 6, window: [5, 8], weight: 30, desc: '离线超阈值后联系司机核实' },
                 { action: 'mark_observe', eventTime: 8, idealTime: 9, window: [7, 10], weight: 10, desc: '司机确认后继续标记观察' },
                 { action: 'generate_report', eventTime: 9, idealTime: 10, window: [8, 12], weight: 20, desc: '通讯恢复后生成事件说明' },
-                { action: 'mark_observe', eventTime: 3, idealTime: 4, window: [2, 5], weight: 10, desc: '结合GPS和路线信息冷静分析' },
-                { action: 'escalate', eventTime: -1, idealTime: -1, window: [-2, -1], weight: 10, desc: '【不建议】本案例无需升级客服，过度反应会扣分项' }
+                { action: 'mark_observe', eventTime: 3, idealTime: 4, window: [2, 5], weight: 10, desc: '结合GPS和路线信息冷静分析' }
+            ],
+            forbiddenActions: [
+                { action: 'escalate', penalty: 20, reason: '本案例中温度稳定、GPS正常、同线路多车同类现象，升级客服属于过度反应，会给客户造成不必要的恐慌', desc: '升级客服（过度反应）' }
             ]
         },
         scripts: {

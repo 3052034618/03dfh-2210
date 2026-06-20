@@ -22,13 +22,21 @@ const AppState = {
 function $(id) { return document.getElementById(id); }
 
 function formatTime(sec) {
+    if (sec == null || sec < 0) return '00:00';
     const m = Math.floor(sec / 60).toString().padStart(2, '0');
     const s = (sec % 60).toString().padStart(2, '0');
     return `${m}:${s}`;
 }
 
+function safeGet(obj, path, fallback) {
+    try {
+        return path.split('.').reduce((o, k) => o && o[k], obj) ?? fallback;
+    } catch { return fallback; }
+}
+
 function showToast(title, message, type = 'info') {
     const container = $('toastContainer');
+    if (!container) return;
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
     toast.innerHTML = `
@@ -71,8 +79,7 @@ function updateClock() {
 function renderCaseLobby() {
     const grid = $('caseGrid');
     grid.innerHTML = '';
-    const difficultyFilter = document.querySelector('.filter-btn[data-filter^="type-"]:not(.active)')?.dataset?.filter || null;
-    
+
     Object.values(CASE_DATA).forEach(c => {
         const completed = AppState.completedCases[c.id];
         const card = document.createElement('div');
@@ -125,10 +132,10 @@ function renderCaseLobby() {
 function updateLobbyStats() {
     const completed = Object.keys(AppState.completedCases).length;
     $('completedCount').textContent = completed;
-    
+
     const scores = Object.values(AppState.completedCases).map(c => c.bestScore);
     $('avgScore').textContent = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : '--';
-    
+
     const totalMin = Object.values(AppState.completedCases).reduce((acc, c) => acc + (c.duration || 0), 0);
     $('totalTime').textContent = totalMin ? `${totalMin}分钟` : '0分钟';
 }
@@ -149,7 +156,7 @@ function setupFilters() {
 function filterCases() {
     const diffFilter = document.querySelector('.filter-btn[data-filter]:not([data-filter^="type-"]).active')?.dataset.filter || 'all';
     const typeFilter = document.querySelector('.filter-btn[data-filter^="type-"].active')?.dataset.filter || 'type-all';
-    
+
     document.querySelectorAll('.case-card').forEach(card => {
         const caseId = card.dataset.caseId;
         const c = CASE_DATA[caseId];
@@ -216,7 +223,7 @@ function simTick() {
     $('elapsedTime').textContent = formatTime(AppState.simTime);
 
     const caseData = CASE_DATA[AppState.currentCase];
-    
+
     let tempDelta = caseData.setPoint;
     caseData.events.forEach(ev => {
         if (ev.time <= AppState.simTime) {
@@ -245,34 +252,41 @@ function simTick() {
     updateTimelineProgress();
     updateTruckPosition();
     updateTempReadouts();
-    updateDeviceStatusDynamic();
     drawTempChart();
 }
 
 function triggerEvent(ev, idx) {
     AppState.events.push({ ...ev, _simTime: AppState.simTime, _read: false, _idx: idx });
     AppState.unreadEvents++;
-    
+
     if (ev.clueId && !AppState.clueStatus[ev.clueId]) {
-        AppState.clueStatus[ev.clueId] = { noticed: false, time: null, acted: false };
+        AppState.clueStatus[ev.clueId] = { noticed: false, time: null, acted: false, actedByAction: null };
     }
 
-    if (ev.type === 'danger' && ev.title.includes('供电')) {
+    if (ev.type === 'danger' && ev.title && ev.title.includes('供电')) {
         AppState.deviceStatus.power = 'off';
         AppState.deviceStatus.unit = 'standby';
     }
-    if (ev.type === 'danger' && ev.title.includes('通讯')) {
+    if (ev.type === 'danger' && ev.title && ev.title.includes('通讯')) {
         AppState.deviceStatus.comm = 'offline';
     }
-    if (ev.type === 'success' && ev.title.includes('通讯恢复')) {
+    if (ev.type === 'success' && ev.title && ev.title.includes('通讯恢复')) {
         AppState.deviceStatus.comm = 'online';
     }
     if (ev.title && ev.title.includes('开门')) {
         AppState.deviceStatus.door = 'open';
         setTimeout(() => { AppState.deviceStatus.door = 'closed'; updateDeviceStatus(); }, 2000);
-        const logEv = ev.title.includes('卸货') ? 
-            { time: `模拟${formatTime(AppState.simTime)}`, event: ev.title, type: 'open' } :
-            { time: `模拟${formatTime(AppState.simTime)}`, event: ev.title, type: 'open' };
+    }
+
+    if (ev.doorLogs && Array.isArray(ev.doorLogs)) {
+        ev.doorLogs.forEach(dl => {
+            AppState.doorLogs.push({
+                time: `模拟${formatTime(AppState.simTime)}`,
+                event: dl.event,
+                type: dl.type
+            });
+        });
+        renderDoorLogs();
     }
 
     $('pendingEvents').textContent = AppState.unreadEvents;
@@ -280,13 +294,14 @@ function triggerEvent(ev, idx) {
     updateDeviceStatus();
 
     const typeMap = { info: 'info', warning: 'warning', danger: 'error', success: 'success' };
-    showToast(ev.title, ev.content.substring(0, 50) + '...', typeMap[ev.type] || 'info');
+    showToast(ev.title, (ev.content || '').substring(0, 50) + '...', typeMap[ev.type] || 'info');
 }
 
 function renderRoute() {
     const caseData = CASE_DATA[AppState.currentCase];
+    if (!caseData) return;
     const checkpoints = caseData.route.checkpoints;
-    
+
     let pathD = '';
     checkpoints.forEach((cp, i) => {
         pathD += (i === 0 ? 'M ' : ' L ') + `${cp.x} ${cp.y}`;
@@ -324,19 +339,20 @@ function renderRoute() {
 
 function updateTruckPosition() {
     const caseData = CASE_DATA[AppState.currentCase];
+    if (!caseData) return;
     const checkpoints = caseData.route.checkpoints;
     const progress = Math.min(AppState.simTime / (caseData.duration * 60 * 0.9), 1);
-    
+
     const totalSegments = checkpoints.length - 1;
     const segProgress = progress * totalSegments;
     const segIdx = Math.min(Math.floor(segProgress), totalSegments - 1);
     const localProgress = segProgress - segIdx;
-    
+
     const from = checkpoints[segIdx];
     const to = checkpoints[segIdx + 1] || checkpoints[segIdx];
     const x = from.x + (to.x - from.x) * localProgress;
     const y = from.y + (to.y - from.y) * localProgress;
-    
+
     $('truckMarker').setAttribute('cx', x);
     $('truckMarker').setAttribute('cy', y);
     $('truckLabel').setAttribute('x', x);
@@ -345,9 +361,10 @@ function updateTruckPosition() {
 
 function renderTimeline() {
     const caseData = CASE_DATA[AppState.currentCase];
+    if (!caseData) return;
     const timeline = $('timeline');
     timeline.innerHTML = '';
-    
+
     caseData.route.checkpoints.forEach(cp => {
         const node = document.createElement('div');
         node.className = `timeline-node ${cp.completed ? 'completed' : ''}`;
@@ -362,10 +379,11 @@ function renderTimeline() {
 
 function updateTimelineProgress() {
     const caseData = CASE_DATA[AppState.currentCase];
+    if (!caseData) return;
     const nodes = document.querySelectorAll('.timeline-node');
     const progress = Math.min(AppState.simTime / (caseData.duration * 60 * 0.9), 1);
     const currentIdx = Math.floor(progress * nodes.length);
-    
+
     nodes.forEach((n, i) => {
         n.classList.remove('completed', 'current');
         if (i < currentIdx) n.classList.add('completed');
@@ -375,6 +393,7 @@ function updateTimelineProgress() {
 
 function renderDoorLogs() {
     const list = $('doorLogList');
+    if (!list) return;
     list.innerHTML = '';
     AppState.doorLogs.slice().reverse().forEach(log => {
         const item = document.createElement('div');
@@ -389,16 +408,17 @@ function renderDoorLogs() {
 
 function renderEventFeed() {
     const feed = $('eventFeed');
+    if (!feed) return;
     feed.innerHTML = '';
     AppState.events.slice().reverse().forEach(ev => {
         const item = document.createElement('div');
-        item.className = `event-item ${ev.type} ${!ev._read ? 'unread' : ''}`;
+        item.className = `event-item ${ev.type || 'info'} ${!ev._read ? 'unread' : ''}`;
         item.innerHTML = `
             <div class="event-item-header">
-                <span class="event-item-title">${ev.title}</span>
+                <span class="event-item-title">${ev.title || ''}</span>
                 <span class="event-item-time">模拟${formatTime(ev._simTime)}</span>
             </div>
-            <div class="event-item-content">${ev.content}</div>
+            <div class="event-item-content">${ev.content || ''}</div>
         `;
         item.addEventListener('click', () => {
             if (!ev._read) {
@@ -406,7 +426,7 @@ function renderEventFeed() {
                 AppState.unreadEvents = Math.max(0, AppState.unreadEvents - 1);
                 $('pendingEvents').textContent = AppState.unreadEvents;
                 item.classList.remove('unread');
-                
+
                 if (ev.clueId && AppState.clueStatus[ev.clueId] && !AppState.clueStatus[ev.clueId].noticed) {
                     AppState.clueStatus[ev.clueId].noticed = true;
                     AppState.clueStatus[ev.clueId].time = AppState.simTime;
@@ -419,16 +439,17 @@ function renderEventFeed() {
 
 function updateTempReadouts() {
     const caseData = CASE_DATA[AppState.currentCase];
+    if (!caseData) return;
     const supply = AppState.currentTemp.supply;
     const returnVal = AppState.currentTemp.return;
     const alarmHigh = caseData.alarmHigh;
-    
+
     const supplyEl = $('currentSupply');
     const returnEl = $('currentReturn');
-    
+
     supplyEl.textContent = `${supply.toFixed(1)}°C`;
     returnEl.textContent = `${returnVal.toFixed(1)}°C`;
-    
+
     [supplyEl, returnEl].forEach(el => {
         el.classList.remove('warning', 'danger');
         const val = parseFloat(el.textContent);
@@ -439,32 +460,35 @@ function updateTempReadouts() {
 
 function updateDeviceStatus() {
     const status = AppState.deviceStatus;
-    
+
     const doorEl = $('doorStatus');
     const powerEl = $('powerStatus');
     const commEl = $('commStatus');
     const unitEl = $('unitStatus');
     const doorIcon = $('doorIcon');
-    
+
     doorEl.textContent = status.door === 'closed' ? '关闭' : '开启';
     doorEl.className = `door-value ${status.door === 'closed' ? '' : 'warning'}`;
     doorIcon.textContent = status.door === 'closed' ? '🚪' : '🚪‍🔥';
-    
+
     const powerMap = { normal: ['正常', ''], off: ['断电', 'danger'], recovery: ['恢复中', 'warning'] };
-    powerEl.textContent = powerMap[status.power][0];
-    powerEl.className = `door-value ${powerMap[status.power][1]}`;
-    
+    const ps = powerMap[status.power] || ['未知', 'warning'];
+    powerEl.textContent = ps[0];
+    powerEl.className = `door-value ${ps[1]}`;
+
     const commMap = { online: ['在线', ''], offline: ['离线', 'danger'] };
-    commEl.textContent = commMap[status.comm][0];
-    commEl.className = `door-value ${commMap[status.comm][1]}`;
-    
+    const cs = commMap[status.comm] || ['未知', 'warning'];
+    commEl.textContent = cs[0];
+    commEl.className = `door-value ${cs[1]}`;
+
     const unitMap = { running: ['运行', ''], standby: ['待机', 'warning'], off: ['停机', 'danger'] };
-    unitEl.textContent = unitMap[status.unit][0];
-    unitEl.className = `door-value ${unitMap[status.unit][1]}`;
+    const us = unitMap[status.unit] || ['未知', 'warning'];
+    unitEl.textContent = us[0];
+    unitEl.className = `door-value ${us[1]}`;
 
     const statusDot = $('containerStatusDot');
     const statusText = $('containerStatusText');
-    
+
     if (status.power === 'off' || status.unit === 'off') {
         statusDot.className = 'status-dot danger';
         statusText.textContent = '异常';
@@ -477,8 +501,6 @@ function updateDeviceStatus() {
     }
 }
 
-function updateDeviceStatusDynamic() {}
-
 function drawTempChart() {
     const canvas = $('tempChart');
     if (!canvas) return;
@@ -486,23 +508,29 @@ function drawTempChart() {
     const W = canvas.width;
     const H = canvas.height;
     const caseData = CASE_DATA[AppState.currentCase];
-    
+    if (!caseData) return;
+
     ctx.clearRect(0, 0, W, H);
-    
+
     const padding = { top: 20, right: 20, bottom: 35, left: 50 };
     const chartW = W - padding.left - padding.right;
     const chartH = H - padding.top - padding.bottom;
-    
+
     const setPoint = caseData.setPoint;
     const alarmHigh = caseData.alarmHigh;
     const alarmLow = caseData.alarmLow;
-    
-    const tempMin = Math.min(alarmLow - 2, ...AppState.tempHistory.map(p => Math.min(p.supply, p.return))) - 1;
-    const tempMax = Math.max(alarmHigh + 2, ...AppState.tempHistory.map(p => Math.max(p.supply, p.return))) + 1;
-    
-    const tempToY = t => padding.top + chartH * (1 - (t - tempMin) / (tempMax - tempMin));
-    const idxToX = i => padding.left + (i / Math.max(AppState.tempHistory.length - 1, 1)) * chartW;
-    
+
+    const histLen = AppState.tempHistory.length;
+    if (histLen === 0) return;
+
+    const allTemps = AppState.tempHistory.flatMap(p => [p.supply, p.return]);
+    const tempMin = Math.min(alarmLow - 2, ...allTemps) - 1;
+    const tempMax = Math.max(alarmHigh + 2, ...allTemps) + 1;
+    const tempRange = tempMax - tempMin || 1;
+
+    const tempToY = t => padding.top + chartH * (1 - (t - tempMin) / tempRange);
+    const idxToX = i => padding.left + (i / Math.max(histLen - 1, 1)) * chartW;
+
     ctx.strokeStyle = '#1a3a5c';
     ctx.lineWidth = 1;
     const gridLines = 6;
@@ -512,14 +540,14 @@ function drawTempChart() {
         ctx.moveTo(padding.left, y);
         ctx.lineTo(W - padding.right, y);
         ctx.stroke();
-        
-        const tempVal = tempMax - ((tempMax - tempMin) / gridLines) * i;
+
+        const tempVal = tempMax - (tempRange / gridLines) * i;
         ctx.fillStyle = '#5a7a9a';
         ctx.font = '11px Consolas, monospace';
         ctx.textAlign = 'right';
         ctx.fillText(`${tempVal.toFixed(0)}°C`, padding.left - 8, y + 4);
     }
-    
+
     ctx.setLineDash([5, 4]);
     ctx.strokeStyle = '#5a7a9a';
     ctx.lineWidth = 1.5;
@@ -533,7 +561,7 @@ function drawTempChart() {
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(`设定:${setPoint}°C`, W - padding.right - 60, setY - 4);
-    
+
     ctx.setLineDash([6, 4]);
     ctx.strokeStyle = '#ff4757';
     ctx.lineWidth = 1.5;
@@ -545,7 +573,7 @@ function drawTempChart() {
     ctx.setLineDash([]);
     ctx.fillStyle = '#ff4757';
     ctx.fillText(`报警:${alarmHigh}°C`, W - padding.right - 60, alarmY - 4);
-    
+
     ctx.beginPath();
     ctx.strokeStyle = '#00d4ff';
     ctx.lineWidth = 2.5;
@@ -556,7 +584,7 @@ function drawTempChart() {
         else ctx.lineTo(x, y);
     });
     ctx.stroke();
-    
+
     ctx.beginPath();
     ctx.strokeStyle = '#00ff88';
     ctx.lineWidth = 2.5;
@@ -567,11 +595,11 @@ function drawTempChart() {
         else ctx.lineTo(x, y);
     });
     ctx.stroke();
-    
-    if (AppState.tempHistory.length > 0) {
-        const last = AppState.tempHistory[AppState.tempHistory.length - 1];
-        const lastX = idxToX(AppState.tempHistory.length - 1);
-        
+
+    if (histLen > 0) {
+        const last = AppState.tempHistory[histLen - 1];
+        const lastX = idxToX(histLen - 1);
+
         const supY = tempToY(last.supply);
         ctx.beginPath();
         ctx.arc(lastX, supY, 5, 0, Math.PI * 2);
@@ -580,7 +608,7 @@ function drawTempChart() {
         ctx.strokeStyle = '#fff';
         ctx.lineWidth = 2;
         ctx.stroke();
-        
+
         const retY = tempToY(last.return);
         ctx.beginPath();
         ctx.arc(lastX, retY, 5, 0, Math.PI * 2);
@@ -590,24 +618,25 @@ function drawTempChart() {
         ctx.lineWidth = 2;
         ctx.stroke();
     }
-    
+
     ctx.fillStyle = '#5a7a9a';
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'center';
     const timeLabels = 5;
     for (let i = 0; i <= timeLabels; i++) {
         const x = padding.left + (chartW / timeLabels) * i;
-        const idx = Math.floor((AppState.tempHistory.length - 1) / timeLabels) * i;
-        const t = AppState.tempHistory[idx]?.time || 0;
+        const idx = Math.floor((histLen - 1) / timeLabels) * i;
+        const t = (AppState.tempHistory[idx] || {}).time || 0;
         ctx.fillText(formatTime(Math.max(0, t)), x, H - 12);
     }
 }
 
 function renderActionHistory() {
     const list = $('actionHistory');
+    if (!list) return;
     list.innerHTML = '';
     AppState.actions.slice().reverse().forEach(a => {
-        const meta = ACTION_META[a.action];
+        const meta = ACTION_META[a.action] || { name: a.action, icon: '?' };
         const item = document.createElement('div');
         item.className = 'action-history-item';
         item.innerHTML = `
@@ -637,8 +666,7 @@ function handleAction(action) {
         return;
     }
 
-    const caseData = CASE_DATA[AppState.currentCase];
-    const meta = ACTION_META[action];
+    const meta = ACTION_META[action] || { name: action };
     let confirmMsg = `确认执行操作：${meta.name}？`;
     let extra = '';
 
@@ -669,17 +697,22 @@ function handleAction(action) {
 
 function executeAction(action) {
     const caseData = CASE_DATA[AppState.currentCase];
-    const meta = ACTION_META[action];
-    
+    const meta = ACTION_META[action] || { name: action, icon: '?' };
+
     AppState.actions.push({
         action,
         time: AppState.simTime,
         realTime: Date.now()
     });
-    
-    AppState.events.forEach(ev => {
-        if (ev.clueId && AppState.clueStatus[ev.clueId] && AppState.clueStatus[ev.clueId].noticed) {
-            AppState.clueStatus[ev.clueId].acted = true;
+
+    const clueActionMap = safeGet(caseData, 'scoring.clueActionMap', {});
+    Object.keys(clueActionMap).forEach(clueId => {
+        const matchingActions = clueActionMap[clueId];
+        if (matchingActions.includes(action)) {
+            if (AppState.clueStatus[clueId] && AppState.clueStatus[clueId].noticed && !AppState.clueStatus[clueId].acted) {
+                AppState.clueStatus[clueId].acted = true;
+                AppState.clueStatus[clueId].actedByAction = action;
+            }
         }
     });
 
@@ -704,55 +737,71 @@ function executeAction(action) {
         escalate: 'warning',
         generate_report: 'success'
     };
-    
+
     AppState.events.push({
         type: typeMap[action] || 'info',
         title: `[操作记录] ${meta.name}`,
         content: `调度员于模拟时间 ${formatTime(AppState.simTime)} 执行操作：${meta.name}`,
         _simTime: AppState.simTime,
         _read: true,
-        _idx: `action_${Date.now()}`
+        _idx: `action_${Date.now()}`,
+        clueId: null
     });
 
     $('pendingEvents').textContent = AppState.unreadEvents;
     renderEventFeed();
     renderActionHistory();
-    
+
     showToast('操作已执行', `${meta.name} 已记录到操作历史`, typeMap[action]);
 }
 
 function finishTraining() {
     if (AppState.simInterval) clearInterval(AppState.simInterval);
-    generateReview();
+    try {
+        generateReview();
+    } catch (err) {
+        console.error('复盘生成出错:', err);
+        const caseData = CASE_DATA[AppState.currentCase];
+        $('reviewCaseName').textContent = caseData ? caseData.title : '未知案例';
+        $('reviewDuration').textContent = formatTime(AppState.simTime);
+        $('reviewActionCount').textContent = AppState.actions.length;
+        $('finalScore').textContent = '0';
+        $('scoreRank').textContent = '计算异常';
+        $('scoreBreakdown').innerHTML = '<div class="breakdown-item"><div class="breakdown-header"><span class="breakdown-name">评分计算异常</span><span class="breakdown-score">0/100</span></div></div>';
+        $('clueList').innerHTML = '<div class="clue-item missed"><div class="clue-content"><p class="clue-desc">评分计算出现异常，请重新训练</p></div></div>';
+        $('timingAnalysis').innerHTML = '';
+        $('actionReplay').innerHTML = '';
+        $('timingChart')?.getContext('2d')?.clearRect(0, 0, 900, 300);
+    }
     switchPage('review');
 }
 
 function generateReview() {
     const caseData = CASE_DATA[AppState.currentCase];
-    
+    if (!caseData) return;
+
     const result = calculateScore(caseData);
-    
+
     $('reviewCaseName').textContent = caseData.title;
     $('reviewDuration').textContent = formatTime(AppState.simTime);
     $('reviewActionCount').textContent = AppState.actions.length;
-    $('reviewEventCount').textContent = AppState.events.filter(e => !e._idx?.startsWith('action')).length;
-    
+    $('reviewEventCount').textContent = AppState.events.filter(e => typeof e._idx === 'number').length;
+
     animateScore(result.totalScore);
-    
-    const scoreEl = $('finalScore');
+
     const rankEl = $('scoreRank');
     const s = result.totalScore;
     if (s >= 90) rankEl.textContent = '优秀调度员';
     else if (s >= 75) rankEl.textContent = '合格调度员';
     else if (s >= 60) rankEl.textContent = '需加强训练';
     else rankEl.textContent = '建议重新学习';
-    
+
     renderScoreBreakdown(result.breakdown);
     renderClueList(caseData, result.clueResults);
     renderTimingAnalysis(caseData, result.timingResults);
-    renderActionReplay(caseData, result.actionResults);
+    renderActionReplay(caseData, result.actionResults, result.deductions);
     renderScripts(caseData);
-    
+
     const prev = AppState.completedCases[caseData.id];
     if (!prev || result.totalScore > prev.bestScore) {
         AppState.completedCases[caseData.id] = {
@@ -765,105 +814,198 @@ function generateReview() {
 }
 
 function calculateScore(caseData) {
-    let totalScore = 0;
     const breakdown = [];
     const clueResults = [];
     const timingResults = [];
     const actionResults = [];
+    const deductions = [];
+
+    const clueActionMap = safeGet(caseData, 'scoring.clueActionMap', {});
+    const idealActions = safeGet(caseData, 'scoring.idealActions', []);
+    const forbiddenActions = safeGet(caseData, 'scoring.forbiddenActions', []);
 
     caseData.clues.forEach(clue => {
-        const status = AppState.clueStatus[clue.id] || { noticed: false, acted: false };
+        const status = AppState.clueStatus[clue.id] || { noticed: false, acted: false, actedByAction: null };
         let statusType = 'missed';
         if (status.noticed && status.acted) statusType = 'found';
         else if (status.noticed) statusType = 'partial';
         clueResults.push({ ...clue, status: statusType, userStatus: status });
     });
 
-    const clueScore = Math.round((clueResults.filter(c => c.status === 'found').length * 100 +
-                                   clueResults.filter(c => c.status === 'partial').length * 50) /
-                                  clueResults.length);
+    const clueScore = clueResults.length > 0
+        ? Math.round((clueResults.filter(c => c.status === 'found').length * 100 +
+                       clueResults.filter(c => c.status === 'partial').length * 50) /
+                      clueResults.length)
+        : 0;
     breakdown.push({ name: '线索识别率', score: clueScore, max: 100 });
 
-    const idealActions = caseData.scoring.idealActions;
-    let actionMatchScore = 100;
-    let executedSet = new Set(AppState.actions.map(a => a.action));
+    const actionCountMap = {};
+    AppState.actions.forEach(a => {
+        actionCountMap[a.action] = (actionCountMap[a.action] || 0) + 1;
+    });
 
+    const idealMatched = {};
     idealActions.forEach(ideal => {
-        if (ideal.idealTime < 0) {
-            if (executedSet.has(ideal.action)) {
-                actionMatchScore -= 15;
-                actionResults.push({ action: ideal.action, desc: ideal.desc, eval: 'bad', feedback: '此操作属于过度反应，不应执行' });
-            }
-            return;
-        }
+        if (!idealMatched[ideal.action]) idealMatched[ideal.action] = 0;
 
-        const matchedAction = AppState.actions.find(a => {
-            if (a.action !== ideal.action) return false;
-            const [winStart, winEnd] = ideal.window;
-            return winStart <= a.time && a.time <= winEnd;
-        });
+        const matchIdx = AppState.actions.findIndex(a =>
+            a.action === ideal.action &&
+            !a._scored &&
+            a.time >= ideal.window[0] && a.time <= ideal.window[1]
+        );
 
-        const anyMatch = AppState.actions.find(a => a.action === ideal.action);
+        const anyMatchIdx = AppState.actions.findIndex(a =>
+            a.action === ideal.action && !a._scored
+        );
 
-        if (matchedAction) {
+        if (matchIdx >= 0) {
+            AppState.actions[matchIdx]._scored = true;
+            idealMatched[ideal.action]++;
             timingResults.push({
-                time: matchedAction.time,
+                time: AppState.actions[matchIdx].time,
                 idealTime: ideal.idealTime,
+                window: ideal.window,
                 title: ideal.desc,
                 tag: 'correct',
-                desc: `在模拟时间${formatTime(matchedAction.time)}执行，在最佳窗口期[${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}]内`
+                desc: `在模拟时间${formatTime(AppState.actions[matchIdx].time)}执行，在最佳窗口期[${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}]内`
             });
-            actionResults.push({ action: ideal.action, desc: ideal.desc, eval: 'good', feedback: '操作时机正确', time: matchedAction.time });
-        } else if (anyMatch) {
-            const diff = anyMatch.time - ideal.idealTime;
+            actionResults.push({
+                action: ideal.action,
+                desc: ideal.desc,
+                eval: 'good',
+                feedback: '✓ 操作时机正确',
+                time: AppState.actions[matchIdx].time,
+                deduction: 0,
+                deductionReason: ''
+            });
+        } else if (anyMatchIdx >= 0) {
+            AppState.actions[anyMatchIdx]._scored = true;
+            idealMatched[ideal.action]++;
+            const actTime = AppState.actions[anyMatchIdx].time;
+            const diff = actTime - ideal.idealTime;
             const tag = diff < 0 ? 'too-early' : 'too-late';
             const tagText = diff < 0 ? '过早' : '过晚';
-            actionMatchScore -= Math.min(10, Math.abs(diff) / 2);
+            const penalty = Math.min(10, Math.round(Math.abs(diff) / 2));
+            deductions.push({ action: ideal.action, desc: ideal.desc, type: tag, penalty, reason: `操作${tagText}，偏离最佳时间${formatTime(ideal.idealTime)}约${Math.abs(diff)}秒` });
             timingResults.push({
-                time: anyMatch.time,
+                time: actTime,
                 idealTime: ideal.idealTime,
+                window: ideal.window,
                 title: ideal.desc,
                 tag,
-                desc: `在${formatTime(anyMatch.time)}执行，${tagText}于最佳时间${formatTime(ideal.idealTime)}约${Math.abs(diff)}秒`
+                desc: `在${formatTime(actTime)}执行，${tagText}于最佳时间${formatTime(ideal.idealTime)}约${Math.abs(diff)}秒。窗口期：[${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}]`
             });
-            actionResults.push({ action: ideal.action, desc: ideal.desc, eval: 'neutral', feedback: `操作${tagText}，建议在${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}之间执行`, time: anyMatch.time });
+            actionResults.push({
+                action: ideal.action,
+                desc: ideal.desc,
+                eval: tag === 'too-early' ? 'too-early' : 'too-late',
+                feedback: `操作${tagText}，建议在${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}之间执行`,
+                time: actTime,
+                deduction: penalty,
+                deductionReason: `操作${tagText} -${penalty}分`
+            });
         } else {
-            actionMatchScore -= 12;
+            const penalty = 12;
+            deductions.push({ action: ideal.action, desc: ideal.desc, type: 'missed', penalty, reason: `未执行此关键操作（窗口期：${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}）` });
             timingResults.push({
                 time: ideal.idealTime,
                 idealTime: ideal.idealTime,
+                window: ideal.window,
                 title: ideal.desc,
-                tag: 'too-late',
+                tag: 'missed',
                 desc: `最佳执行时间：${formatTime(ideal.idealTime)}，窗口期：[${formatTime(ideal.window[0])}-${formatTime(ideal.window[1])}]，未执行此操作`
             });
-            actionResults.push({ action: ideal.action, desc: ideal.desc, eval: 'bad', feedback: '未执行此关键操作' });
+            actionResults.push({
+                action: ideal.action,
+                desc: ideal.desc,
+                eval: 'missed',
+                feedback: '未执行此关键操作',
+                time: null,
+                deduction: penalty,
+                deductionReason: `未执行关键操作 -${penalty}分`
+            });
         }
     });
+
+    AppState.actions.forEach(a => {
+        if (a._scored) return;
+        a._scored = true;
+    });
+
+    AppState.actions.forEach(a => { delete a._scored; });
+
+    AppState.actions.forEach((a, i) => {
+        const count = AppState.actions.filter(x => x.action === a.action).length;
+        const isDuplicate = AppState.actions.findIndex(x => x.action === a.action) !== i;
+
+        const isForbidden = forbiddenActions.some(f => f.action === a.action);
+        const isIdeal = idealActions.some(ia => ia.action === a.action);
+
+        if (isForbidden) {
+            const fb = forbiddenActions.find(f => f.action === a.action);
+            const alreadyInResults = actionResults.some(r => r.action === a.action && r.eval === 'should-not-do');
+            if (!alreadyInResults) {
+                deductions.push({ action: a.action, desc: fb.desc, type: 'should-not-do', penalty: fb.penalty, reason: fb.reason });
+                actionResults.push({
+                    action: a.action,
+                    desc: fb.desc,
+                    eval: 'should-not-do',
+                    feedback: `🚫 不应执行此操作：${fb.reason}`,
+                    time: a.time,
+                    deduction: fb.penalty,
+                    deductionReason: `过度反应 -${fb.penalty}分`
+                });
+            }
+        } else if (isDuplicate) {
+            const alreadyInResults = actionResults.some(r => r.action === a.action && r.eval === 'repeated' && r.time === a.time);
+            if (!alreadyInResults) {
+                const penalty = 5;
+                deductions.push({ action: a.action, desc: ACTION_META[a.action]?.name || a.action, type: 'repeated', penalty, reason: '重复操作，同一动作多次执行无额外效果' });
+                actionResults.push({
+                    action: a.action,
+                    desc: `重复${ACTION_META[a.action]?.name || a.action}`,
+                    eval: 'repeated',
+                    feedback: '重复操作无额外效果，浪费处置窗口',
+                    time: a.time,
+                    deduction: penalty,
+                    deductionReason: `重复操作 -${penalty}分`
+                });
+            }
+        } else if (!isIdeal && !isForbidden) {
+            actionResults.push({
+                action: a.action,
+                desc: ACTION_META[a.action]?.name || a.action,
+                eval: 'neutral',
+                feedback: '非关键流程操作，不影响评分',
+                time: a.time,
+                deduction: 0,
+                deductionReason: ''
+            });
+        }
+    });
+
+    let actionMatchScore = 100;
+    deductions.forEach(d => { actionMatchScore -= d.penalty; });
     actionMatchScore = Math.max(0, actionMatchScore);
     breakdown.push({ name: '操作完整性与时机', score: actionMatchScore, max: 100 });
 
     let processScore = 100;
-    AppState.actions.forEach((a, i) => {
-        if (a.action === 'generate_report') {
-            const hasActionsBefore = AppState.actions.slice(0, i).length > 0;
-            if (!hasActionsBefore) processScore -= 10;
-        }
-        if (a.action === 'escalate') {
-            const before = AppState.simTime - a.time;
-        }
-    });
-    breakdown.push({ name: '处置流程规范', score: processScore, max: 100 });
+    const hasReport = AppState.actions.some(a => a.action === 'generate_report');
+    const hasOtherActions = AppState.actions.some(a => a.action !== 'generate_report' && a.action !== 'mark_observe');
+    if (hasReport && !hasOtherActions) {
+        processScore -= 10;
+    }
+    breakdown.push({ name: '处置流程规范', score: Math.max(0, processScore), max: 100 });
 
     const avgDuration = caseData.duration * 60 * 0.7;
     let efficiencyScore;
     if (AppState.simTime >= avgDuration) efficiencyScore = 100;
-    else efficiencyScore = Math.round(60 + (AppState.simTime / avgDuration) * 40);
+    else efficiencyScore = Math.round(60 + (AppState.simTime / Math.max(avgDuration, 1)) * 40);
     breakdown.push({ name: '响应效率', score: efficiencyScore, max: 100 });
 
-    breakdown.forEach(b => { totalScore += b.score; });
-    totalScore = Math.round(totalScore / breakdown.length);
+    let totalScore = Math.round(breakdown.reduce((sum, b) => sum + b.score, 0) / Math.max(breakdown.length, 1));
 
-    return { totalScore, breakdown, clueResults, timingResults, actionResults };
+    return { totalScore, breakdown, clueResults, timingResults, actionResults, deductions };
 }
 
 function animateScore(targetScore) {
@@ -873,17 +1015,17 @@ function animateScore(targetScore) {
     let current = 0;
     const duration = 1500;
     const start = Date.now();
-    
+
     function update() {
         const elapsed = Date.now() - start;
         const progress = Math.min(elapsed / duration, 1);
         const eased = 1 - Math.pow(1 - progress, 3);
         current = Math.round(targetScore * eased);
-        
+
         numEl.textContent = current;
         const offset = circumference * (1 - current / 100);
         arc.style.strokeDashoffset = offset;
-        
+
         if (progress < 1) requestAnimationFrame(update);
     }
     update();
@@ -891,8 +1033,9 @@ function animateScore(targetScore) {
 
 function renderScoreBreakdown(breakdown) {
     const list = $('scoreBreakdown');
+    if (!list) return;
     list.innerHTML = '';
-    breakdown.forEach(b => {
+    (breakdown || []).forEach(b => {
         const item = document.createElement('div');
         item.className = 'breakdown-item';
         item.innerHTML = `
@@ -913,11 +1056,12 @@ function renderScoreBreakdown(breakdown) {
 
 function renderClueList(caseData, clueResults) {
     const list = $('clueList');
+    if (!list) return;
     list.innerHTML = '';
-    clueResults.forEach(c => {
+    (clueResults || []).forEach(c => {
         const item = document.createElement('div');
         item.className = `clue-item ${c.status}`;
-        const statusText = { found: '✓ 已识别并处置', partial: '△ 仅注意未处置', missed: '✗ 完全忽略' }[c.status];
+        const statusText = { found: '✓ 已识别并处置', partial: '△ 仅注意未处置', missed: '✗ 完全忽略' }[c.status] || '未知';
         item.innerHTML = `
             <div class="clue-icon">${c.icon}</div>
             <div class="clue-content">
@@ -934,15 +1078,24 @@ function renderClueList(caseData, clueResults) {
 }
 
 function renderTimingAnalysis(caseData, timingResults) {
-    drawTimingChart(caseData, timingResults);
+    drawTimingChart(caseData, timingResults || []);
     const list = $('timingAnalysis');
+    if (!list) return;
     list.innerHTML = '';
-    timingResults.forEach(t => {
+    (timingResults || []).forEach(t => {
         const item = document.createElement('div');
         item.className = 'timing-item';
-        const tagText = { correct: '✓ 时机正确', 'too-early': '⚠ 操作过早', 'too-late': '✗ 操作过晚/缺失' }[t.tag];
+        const tagTextMap = {
+            correct: '✓ 时机正确',
+            'too-early': '⚠ 操作过早',
+            'too-late': '✗ 操作过晚',
+            missed: '✗ 未执行',
+            'should-not-do': '🚫 不该做',
+            repeated: '🔁 重复操作'
+        };
+        const tagText = tagTextMap[t.tag] || t.tag;
         item.innerHTML = `
-            <div class="timing-time">${formatTime(t.time)}</div>
+            <div class="timing-time">${formatTime(t.time != null ? t.time : t.idealTime)}</div>
             <div class="timing-content">
                 <div class="timing-title">
                     ${t.title}
@@ -962,12 +1115,25 @@ function drawTimingChart(caseData, timingResults) {
     const W = canvas.width;
     const H = canvas.height;
     ctx.clearRect(0, 0, W, H);
-    
+
+    if (!timingResults || timingResults.length === 0) {
+        ctx.fillStyle = '#5a7a9a';
+        ctx.font = '14px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('暂无处置时机数据', W / 2, H / 2);
+        return;
+    }
+
     const padding = { top: 30, right: 30, bottom: 40, left: 120 };
     const chartW = W - padding.left - padding.right;
     const chartH = H - padding.top - padding.bottom;
-    const maxTime = Math.max(caseData.duration * 60, ...timingResults.map(t => Math.max(t.time, t.idealTime)));
-    
+
+    const maxTime = Math.max(
+        safeGet(caseData, 'duration', 10) * 60,
+        ...timingResults.map(t => Math.max(t.time != null ? t.time : 0, t.idealTime != null ? t.idealTime : 0))
+    );
+    if (maxTime <= 0) return;
+
     ctx.strokeStyle = '#1a3a5c';
     ctx.lineWidth = 1;
     for (let i = 0; i <= 8; i++) {
@@ -976,27 +1142,26 @@ function drawTimingChart(caseData, timingResults) {
         ctx.moveTo(x, padding.top);
         ctx.lineTo(x, padding.top + chartH);
         ctx.stroke();
-        
+
         const t = Math.round((maxTime / 8) * i);
         ctx.fillStyle = '#5a7a9a';
         ctx.font = '10px Consolas, monospace';
         ctx.textAlign = 'center';
         ctx.fillText(formatTime(t), x, H - 15);
     }
-    
-    const rowH = chartH / Math.max(timingResults.length, 1);
+
+    const rowH = chartH / timingResults.length;
     timingResults.forEach((t, i) => {
         const y = padding.top + rowH * (i + 0.5);
-        
+
         ctx.fillStyle = '#8ab4d8';
         ctx.font = '11px sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
-        ctx.fillText(t.title.substring(0, 10) + (t.title.length > 10 ? '...' : ''), padding.left - 10, y);
-        
-        const idealX = padding.left + (t.idealTime / maxTime) * chartW;
-        const [w1, w2] = [0, 1];
-        if (t.title.includes('过度')) {} else {
+        const titleText = (t.title || '').substring(0, 10) + ((t.title || '').length > 10 ? '...' : '');
+        ctx.fillText(titleText, padding.left - 10, y);
+
+        if (t.window && t.window.length >= 2 && t.window[0] >= 0 && t.window[1] >= 0) {
             const ws = padding.left + (t.window[0] / maxTime) * chartW;
             const we = padding.left + (t.window[1] / maxTime) * chartW;
             ctx.fillStyle = 'rgba(0, 255, 136, 0.1)';
@@ -1004,22 +1169,33 @@ function drawTimingChart(caseData, timingResults) {
             ctx.strokeStyle = 'rgba(0, 255, 136, 0.3)';
             ctx.strokeRect(ws, y - 12, we - ws, 24);
         }
-        
-        const colors = { correct: '#00ff88', 'too-early': '#ffaa00', 'too-late': '#ff4757' };
-        
-        if (t.time >= 0) {
+
+        const colors = {
+            correct: '#00ff88',
+            'too-early': '#ffaa00',
+            'too-late': '#ff4757',
+            missed: '#ff4757',
+            'should-not-do': '#ff4757',
+            repeated: '#a855f7'
+        };
+
+        const idealX = (t.idealTime != null && t.idealTime >= 0)
+            ? padding.left + (t.idealTime / maxTime) * chartW
+            : -1;
+
+        if (t.time != null && t.time >= 0) {
             const actX = padding.left + (t.time / maxTime) * chartW;
             ctx.beginPath();
             ctx.arc(actX, y, 8, 0, Math.PI * 2);
-            ctx.fillStyle = colors[t.tag];
+            ctx.fillStyle = colors[t.tag] || '#8ab4d8';
             ctx.fill();
             ctx.strokeStyle = '#fff';
             ctx.lineWidth = 2;
             ctx.stroke();
-            
-            if (t.tag !== 'correct' && t.idealTime >= 0) {
+
+            if (t.tag !== 'correct' && idealX >= 0) {
                 ctx.setLineDash([3, 3]);
-                ctx.strokeStyle = colors[t.tag];
+                ctx.strokeStyle = colors[t.tag] || '#ff4757';
                 ctx.lineWidth = 1;
                 ctx.beginPath();
                 ctx.moveTo(actX, y);
@@ -1028,15 +1204,15 @@ function drawTimingChart(caseData, timingResults) {
                 ctx.setLineDash([]);
             }
         }
-        
-        if (t.idealTime >= 0) {
+
+        if (idealX >= 0) {
             ctx.beginPath();
             ctx.arc(idealX, y, 5, 0, Math.PI * 2);
             ctx.fillStyle = '#00d4ff';
             ctx.fill();
         }
     });
-    
+
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
@@ -1055,58 +1231,62 @@ function drawTimingChart(caseData, timingResults) {
     ctx.fillStyle = '#8ab4d8'; ctx.fillText('最佳窗口', lx + 28, 4);
 }
 
-function renderActionReplay(caseData, actionResults) {
+function renderActionReplay(caseData, actionResults, deductions) {
     const list = $('actionReplay');
+    if (!list) return;
     list.innerHTML = '';
-    const merged = [];
-    
-    actionResults.forEach((r, i) => {
-        const action = AppState.actions.find(a => a.action === r.action && r.time === a.time) ||
-                      AppState.actions.find(a => a.action === r.action);
-        merged.push({
-            step: i + 1,
-            action: r.action,
-            desc: r.desc,
-            eval: r.eval,
-            feedback: r.feedback,
-            time: action?.time || r.idealTime
+
+    const evalOrder = ['should-not-do', 'missed', 'too-late', 'too-early', 'repeated', 'neutral', 'good'];
+
+    const sorted = [...(actionResults || [])].sort((a, b) => {
+        const ta = a.time != null ? a.time : 99999;
+        const tb = b.time != null ? b.time : 99999;
+        return ta - tb;
+    });
+
+    if (deductions && deductions.length > 0) {
+        const summaryItem = document.createElement('div');
+        summaryItem.className = 'replay-item deduction-summary';
+        let deductionHtml = '<div class="replay-info"><div class="replay-action"><span>📊 扣分明细</span></div>';
+        deductions.forEach(d => {
+            const typeLabel = {
+                'too-early': '⚠ 过早',
+                'too-late': '✗ 过晚',
+                missed: '✗ 缺失',
+                'should-not-do': '🚫 不该做',
+                repeated: '🔁 重复'
+            }[d.type] || d.type;
+            deductionHtml += `<div class="replay-detail" style="margin-top:6px;color:#ff4757;">${typeLabel} ${d.desc}：${d.reason} <strong>-${d.penalty}分</strong></div>`;
         });
-    });
-    
-    AppState.actions.forEach((a, i) => {
-        const ideal = caseData.scoring.idealActions;
-        const matched = ideal.find(id => id.action === a.action);
-        const inResult = merged.find(m => m.action === a.action && m.time === a.time);
-        if (!inResult) {
-            const evalClass = matched ? 'neutral' : 'neutral';
-            merged.push({
-                step: merged.length + 1,
-                action: a.action,
-                desc: ACTION_META[a.action].name,
-                eval: evalClass,
-                feedback: matched ? '已执行但不在最佳窗口' : '非关键流程操作',
-                time: a.time
-            });
-        }
-    });
-    
-    merged.sort((a, b) => a.time - b.time);
-    merged.forEach((m, i) => {
-        m.step = i + 1;
-        const meta = ACTION_META[m.action] || { name: m.desc, icon: '📌' };
-        const evalText = { good: '✓ 操作恰当', bad: '✗ 操作有误', neutral: '— 中性操作' }[m.eval];
-        
+        deductionHtml += '</div>';
+        summaryItem.innerHTML = `<div class="replay-step">!</div>${deductionHtml}`;
+        list.appendChild(summaryItem);
+    }
+
+    sorted.forEach((r, i) => {
+        const meta = ACTION_META[r.action] || { name: r.desc || r.action, icon: '📌' };
+        const evalTextMap = {
+            good: '✓ 操作恰当',
+            'too-early': '⚠ 操作过早',
+            'too-late': '✗ 操作过晚',
+            missed: '✗ 未执行',
+            'should-not-do': '🚫 不该做',
+            repeated: '🔁 重复操作',
+            neutral: '— 中性操作'
+        };
+        const evalText = evalTextMap[r.eval] || r.eval;
+
         const item = document.createElement('div');
         item.className = 'replay-item';
         item.innerHTML = `
-            <div class="replay-step">${m.step}</div>
+            <div class="replay-step">${i + 1}</div>
             <div class="replay-info">
                 <div class="replay-action">
                     <span>${meta.icon} ${meta.name}</span>
-                    <span class="replay-eval ${m.eval}">${evalText}</span>
+                    <span class="replay-eval ${r.eval}">${evalText}</span>
                 </div>
-                <div class="replay-detail">${m.desc} | 执行时间：模拟${formatTime(m.time)}</div>
-                <div class="replay-feedback">📝 ${m.feedback}</div>
+                <div class="replay-detail">${r.desc} | 执行时间：${r.time != null ? '模拟' + formatTime(r.time) : '未执行'}</div>
+                <div class="replay-feedback">📝 ${r.feedback}${r.deductionReason ? ` <span style="color:#ff4757;font-weight:600;">${r.deductionReason}</span>` : ''}</div>
             </div>
         `;
         list.appendChild(item);
@@ -1114,10 +1294,13 @@ function renderActionReplay(caseData, actionResults) {
 }
 
 function renderScripts(caseData) {
+    if (!caseData || !caseData.scripts) return;
+
     function renderScriptBox(elId, lines) {
         const el = $(elId);
+        if (!el) return;
         el.innerHTML = '';
-        lines.forEach(line => {
+        (lines || []).forEach(line => {
             if (line.label === '分隔') {
                 const hr = document.createElement('hr');
                 hr.className = 'script-divider';
@@ -1147,7 +1330,7 @@ function renderScripts(caseData) {
             el.appendChild(row);
         });
     }
-    
+
     renderScriptBox('scriptCallDriver', caseData.scripts.callDriver);
     renderScriptBox('scriptNotifyStation', caseData.scripts.notifyStation);
     renderScriptBox('scriptEscalate', caseData.scripts.escalate);
@@ -1174,16 +1357,16 @@ function setupNav() {
             renderCaseLobby();
         });
     });
-    
+
     $('backToLobby2').addEventListener('click', () => {
         switchPage('lobby');
         renderCaseLobby();
     });
-    
+
     $('retryCase').addEventListener('click', () => {
         if (AppState.currentCase) startCase(AppState.currentCase);
     });
-    
+
     $('modalClose').addEventListener('click', closeModal);
     $('modalCancel').addEventListener('click', closeModal);
     $('modalConfirm').addEventListener('click', () => {
@@ -1195,7 +1378,7 @@ function setupNav() {
 function init() {
     AppState.clockInterval = setInterval(updateClock, 1000);
     updateClock();
-    
+
     renderCaseLobby();
     setupFilters();
     setupActionButtons();
